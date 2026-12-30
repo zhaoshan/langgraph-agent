@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import socket
 from collections.abc import AsyncIterator
 
@@ -9,6 +10,13 @@ import httpx
 import pytest
 
 INTERNAL_TOKEN = "dev-internal" + "-token-change-me"
+
+# 测试/CI 环境默认值（生产配置走 .env / 环境变量；见 .env.example）
+os.environ.setdefault(
+    "DATABASE_URL", "postgresql://langgraph:langgraph_dev_password@127.0.0.1:5433/langgraph_agent"
+)
+os.environ.setdefault("INTERNAL_TOKEN", INTERNAL_TOKEN)
+os.environ.setdefault("RUNTIME_BASE_URL", "http://127.0.0.1:8010")
 
 
 def pg_reachable(host: str = "127.0.0.1", port: int = 5433) -> bool:

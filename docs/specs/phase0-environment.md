@@ -13,7 +13,7 @@
 - 检索：**pgvector**（Postgres 扩展，不引入 Qdrant）。
 - 观测/评测：Langfuse（`langfuse.langchain.CallbackHandler`，无需 LangSmith 账号）。
 - 图编排 UI：**React Flow（@xyflow/react）**，前端自建画布，不沿用 parlant-agent 的旅程画布逻辑。
-- 本地端口：Postgres 5433、Redis 6380、MinIO 9002/9003（可选 profile）；runtime 8010、server 8082、web 5174（避开本机已占用端口）。
+- 本地端口：Postgres 5433、MinIO 9002/9003（可选 profile）；Redis 复用现有 iam-redis（`REDIS_URL=redis://:iamredis123@127.0.0.1:6379/0`，key 前缀 `langgraph-agent:{runtime|server}`）；runtime 8010、server 8082、web 5174（避开本机已占用端口）。
 
 ## 4. 验收标准（EARS）
 

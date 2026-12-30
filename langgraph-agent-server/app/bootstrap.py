@@ -35,7 +35,7 @@ class ServerContainer:
 
 async def startup(app: Any) -> None:
     settings = get_settings()
-    setup_logging()
+    setup_logging(settings.log_level)
     db = PgDatabase(settings.database_url)
     await db.open()
 
@@ -52,7 +52,9 @@ async def startup(app: Any) -> None:
         timeout=settings.runtime_timeout_seconds,
         load_timeout=settings.runtime_load_timeout_seconds,
     )
-    publish_lock = PublishLock(settings.redis_url, ttl_seconds=settings.publish_lock_ttl_seconds)
+    publish_lock = PublishLock(
+        settings.redis_url, ttl_seconds=settings.publish_lock_ttl_seconds, key_prefix=settings.redis_key_prefix
+    )
     authoring = AuthoringService(repo=authoring_repo, runtime=runtime_client, lock=publish_lock)
     catalog = AuthoringCatalogFacade(authoring)
     execution = ExecutionService(runtime=runtime_client, repo=execution_repo, catalog=catalog)

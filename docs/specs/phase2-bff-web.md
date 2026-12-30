@@ -25,6 +25,7 @@
 | AC-P2-08 | WHEN 对比两版本，THE SYSTEM SHALL 展示节点/边/提示词/工具/状态的增删改差异 | `test_diff_between_versions__AC_P2_08`；`VersionsPage.test.tsx`；e2e §5 |
 | AC-P2-09 | WHEN SSE 断开后按 offset 重连，THE SYSTEM SHALL 续传缺失事件 | `test_replay_stream_by_last_event_id__AC_P2_09`；`sse.test.ts`；e2e §10 |
 | AC-P2-10 | WHEN 使用评测预留入口，THE SYSTEM SHALL 提供数据集/条目与预留实验入口，并记录 source 隔离 | `test_eval_reserved_data_model_and_source_isolation__AC_P2_10`；`EvalPage.test.tsx`；e2e §11 |
+| AC-P2-11 | WHEN 启动 runtime/server，THE SYSTEM SHALL 从环境变量 / `.env` 文件读取配置（缺失必需项如 DATABASE_URL/INTERNAL_TOKEN 时启动报错，无代码内硬编码默认） | `runtime/tests/test_settings_env.py`、`server/tests/test_settings_port.py`、`web/src/shared/api/client.test.ts` |
 
 ## 3. BFF API（/api/v1）
 

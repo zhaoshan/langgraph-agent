@@ -25,6 +25,15 @@ ROOT = SERVER_DIR.parent
 RUNTIME_DIR = ROOT / "langgraph-agent-runtime"
 SPEC_PATH = ROOT / "examples" / "agent-spec.example.json"
 
+try:  # 读取 .env（项目级优先于工作区根；shell 环境变量优先）
+    from dotenv import load_dotenv
+
+    for env_path in (SERVER_DIR / ".env", ROOT / ".env"):
+        if env_path.exists():
+            load_dotenv(env_path, override=False)
+except ImportError:
+    pass
+
 RUNTIME_PORT = int(os.environ.get("E2E_RUNTIME_PORT", "8110"))
 SERVER_PORT = int(os.environ.get("E2E_SERVER_PORT", "8182"))
 RUNTIME_BASE = f"http://127.0.0.1:{RUNTIME_PORT}"
@@ -66,8 +75,6 @@ def collect_sse(client: httpx.Client, method: str, base: str, path: str, body: d
 def main() -> int:
     env = os.environ.copy()
     env["FAKE_MODELS"] = "true"
-    env["DATABASE_URL"] = env.get("DATABASE_URL", "postgresql://langgraph:langgraph_dev_password@127.0.0.1:5433/langgraph_agent")
-    env["REDIS_URL"] = env.get("REDIS_URL", "redis://127.0.0.1:6380/0")
     env["INTERNAL_TOKEN"] = TOKEN
     runtime_env = {**env, "RUNTIME_PORT": str(RUNTIME_PORT), "RUNTIME_HOST": "127.0.0.1"}
     server_env = {

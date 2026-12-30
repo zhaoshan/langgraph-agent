@@ -62,7 +62,7 @@ PostgreSQL（定义/台账/checkpoint/store）· Redis（队列/租约/锁）· 
 ## 快速开始（阶段 0）
 
 ```bash
-docker compose -f deploy/docker-compose.yml up -d    # Postgres(pgvector) :5433 + Redis :6380
+docker compose -f deploy/docker-compose.yml up -d    # Postgres(pgvector) :5433（Redis 复用现有 iam-redis :6379）
 
 cd langgraph-agent-runtime && uv sync && .venv/bin/python -m app.main     # :8010
 cd langgraph-agent-server  && uv sync && .venv/bin/python -m app.main     # :8082
@@ -73,4 +73,4 @@ make spike-langfuse     # Langfuse CallbackHandler 接入验证（本地 mock OT
 make test               # pytest + vitest
 ```
 
-> 端口：宿主 Postgres 5433、Redis 6380（避开本机已占用端口）；MinIO 通过 `--profile storage` 可选启用。配置见 `.env.example`。
+> 端口：宿主 Postgres 5433（避开本机已占用端口）；Redis 复用现有 iam-redis（`REDIS_URL=redis://:iamredis123@127.0.0.1:6379/0`，key 前缀 `langgraph-agent:{runtime|server}`）；MinIO 通过 `--profile storage` 可选启用。配置见 `.env.example` 与各子项目 `.env.example`。

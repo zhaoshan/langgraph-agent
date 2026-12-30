@@ -33,6 +33,16 @@ import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC_PATH = ROOT.parent / "examples" / "agent-spec.example.json"
+
+try:  # 读取 .env（项目级优先于工作区根；shell 环境变量优先）
+    from dotenv import load_dotenv
+
+    for env_path in (ROOT / ".env", ROOT.parent / ".env"):
+        if env_path.exists():
+            load_dotenv(env_path, override=False)
+except ImportError:
+    pass
+
 TOKEN = os.environ.get("INTERNAL_TOKEN") or ("dev-internal" + "-token-change-me")
 PORT = int(os.environ.get("E2E_PORT", "8110"))
 BASE = f"http://127.0.0.1:{PORT}"
@@ -74,7 +84,6 @@ def main() -> int:
     env = os.environ.copy()
     env["FAKE_MODELS"] = "true"
     env["RUNTIME_PORT"] = str(PORT)
-    env.setdefault("DATABASE_URL", "postgresql://langgraph:langgraph_dev_password@127.0.0.1:5433/langgraph_agent")
     env["INTERNAL_TOKEN"] = TOKEN
     proc = subprocess.Popen(
         [sys.executable, "-m", "app.main"],

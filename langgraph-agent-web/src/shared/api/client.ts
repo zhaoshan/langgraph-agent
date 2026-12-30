@@ -1,5 +1,5 @@
 /** 唯一 fetch 封装：BASE、problem+json 解析、错误码、请求方法。 */
-export const API_BASE = '/api/v1'
+export const API_BASE: string = import.meta.env.VITE_API_BASE ?? '/api/v1'
 
 export interface ProblemBody {
   type?: string

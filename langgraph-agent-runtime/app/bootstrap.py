@@ -46,7 +46,7 @@ class RuntimeContainer:
 async def startup(app: Any) -> None:
     """lifespan 启动：建 Postgres saver/store、装配容器。"""
     settings = get_settings()
-    setup_logging()
+    setup_logging(settings.log_level)
     stack = AsyncExitStack()
     cp_url = with_search_path(settings.database_url, settings.checkpointer_schema)
     st_url = with_search_path(settings.database_url, settings.store_schema)

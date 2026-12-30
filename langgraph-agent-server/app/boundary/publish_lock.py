@@ -18,9 +18,14 @@ class PublishLockedError(DomainError):
 
 
 class PublishLock:
-    def __init__(self, redis_url: str, *, ttl_seconds: int = 30) -> None:
+    def __init__(self, redis_url: str, *, ttl_seconds: int = 30, key_prefix: str = "langgraph-agent:server") -> None:
         self._redis_url = redis_url
         self._ttl = ttl_seconds
+        self._key_prefix = key_prefix.rstrip(":")
+
+    def key_for(self, agent_id: str) -> str:
+        """Redis key（应用名前缀 + 业务段 + id，避免跨应用冲突）。"""
+        return f"{self._key_prefix}:publish-lock:{agent_id}"
         self._local: dict[str, asyncio.Lock] = {}
 
     def _local_lock(self, agent_id: str) -> asyncio.Lock:
@@ -32,7 +37,15 @@ class PublishLock:
 
     @asynccontextmanager
     async def acquire(self, agent_id: str) -> AsyncIterator[None]:
-        key = f"lga:publish-lock:{agent_id}"
+        if not self._redis_url:
+            # 未配置 Redis：单副本使用进程内锁
+            lock = self._local_lock(agent_id)
+            if lock.locked():
+                raise PublishLockedError("该 Agent 正在发布中，请稍后重试")
+            async with lock:
+                yield
+            return
+        key = self.key_for(agent_id)
         token = uuid.uuid4().hex
         redis_client: Any = None
         acquired = False
