@@ -1,6 +1,6 @@
 # langgraph-agent · 基于 LangGraph 的 Agent Studio
 
-> 状态：**阶段 0 已完成**（2026-12-30）——本地依赖栈（Postgres+pgvector / Redis）、三应用骨架、LangGraph/Langfuse/React Flow 选型验证已落地；阶段 1 待开始。详见 [docs/spikes/01-阶段0选型验证报告.md](docs/spikes/01-阶段0选型验证报告.md)。
+> 状态：**阶段 0/1 已完成**（2026-12-30）——本地依赖栈、三应用骨架、选型验证；AgentSpec→LangGraph 编译器 + Runtime MVP（thread/run/SSE/interrupt/resume/state/history/fork/registry/观测）已落地并端到端通过。详见 [docs/specs/phase1-compiler-runtime.md](docs/specs/phase1-compiler-runtime.md)。阶段 2 待开始。
 
 对照 `../parlant-agent` 的 Agent Studio 实现，基于 **LangGraph** 设计一套同类体系：可配置、可调度、可观测、可评测的 Agent Studio。
 核心思路：**`agent-spec.json`（单一事实源）→ 编译器 → LangGraph `CompiledStateGraph`**，配合版本/发布、图工作台、SSE 流式、interrupt（HITL）、checkpointer/store、时间旅行、观测/评测/仿真/诊断/Copilot。
