@@ -1,0 +1,83 @@
+"""Server composition root：Settings / Postgres / 仓储 / runtime client / 领域服务装配。"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from app.boundary.publish_lock import PublishLock
+from app.boundary.runtime_client import RuntimeClient
+from app.config import Settings, get_settings
+from app.contexts.authoring.application.contracts import AuthoringCatalogFacade
+from app.contexts.authoring.application.service import AuthoringService
+from app.contexts.authoring.infrastructure.repository import AuthoringRepository
+from app.contexts.execution.application.service import ExecutionService
+from app.contexts.execution.infrastructure.repository import ExecutionRepository
+from app.contexts.quality.application.service import EvalService
+from app.contexts.quality.infrastructure.repository import EvalRepository
+from app.databases.pg import PgDatabase
+from app.shared.logging import log_info, setup_logging
+
+
+@dataclass
+class ServerContainer:
+    settings: Settings
+    db: PgDatabase
+    runtime_client: RuntimeClient
+    authoring_repo: AuthoringRepository
+    authoring: AuthoringService
+    catalog: AuthoringCatalogFacade
+    execution_repo: ExecutionRepository
+    execution: ExecutionService
+    eval_repo: EvalRepository
+    eval_service: EvalService
+
+
+async def startup(app: Any) -> None:
+    settings = get_settings()
+    setup_logging()
+    db = PgDatabase(settings.database_url)
+    await db.open()
+
+    authoring_repo = AuthoringRepository(db)
+    await authoring_repo.ensure_schema()
+    execution_repo = ExecutionRepository(db)
+    await execution_repo.ensure_schema()
+    eval_repo = EvalRepository(db)
+    await eval_repo.ensure_schema()
+
+    runtime_client = RuntimeClient(
+        settings.runtime_base_url,
+        internal_token=settings.internal_token,
+        timeout=settings.runtime_timeout_seconds,
+        load_timeout=settings.runtime_load_timeout_seconds,
+    )
+    publish_lock = PublishLock(settings.redis_url, ttl_seconds=settings.publish_lock_ttl_seconds)
+    authoring = AuthoringService(repo=authoring_repo, runtime=runtime_client, lock=publish_lock)
+    catalog = AuthoringCatalogFacade(authoring)
+    execution = ExecutionService(runtime=runtime_client, repo=execution_repo, catalog=catalog)
+    eval_service = EvalService(repo=eval_repo)
+
+    app.state.container = ServerContainer(
+        settings=settings,
+        db=db,
+        runtime_client=runtime_client,
+        authoring_repo=authoring_repo,
+        authoring=authoring,
+        catalog=catalog,
+        execution_repo=execution_repo,
+        execution=execution,
+        eval_repo=eval_repo,
+        eval_service=eval_service,
+    )
+    log_info("bootstrap", "server started", runtime=settings.runtime_base_url, auth_mode=settings.auth_mode)
+
+
+async def shutdown(app: Any) -> None:
+    container: ServerContainer | None = getattr(app.state, "container", None)
+    if container is not None:
+        try:
+            await container.runtime_client.close()
+        finally:
+            await container.db.close()
+    log_info("bootstrap", "server stopped")
