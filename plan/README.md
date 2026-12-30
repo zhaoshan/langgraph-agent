@@ -61,7 +61,7 @@ Guideline LLM 批量匹配（单轮 23~28 次 LLM 调用）、Journey fork 运�
 |---|---|
 | **LangGraph OSS（编排运行时）** | Graph API（StateGraph / state channels+reducers / nodes / edges / conditional edges / **Command** / **Send** / START-END）；**Functional API**（@entrypoint/@task）；**Persistence**（checkpointer：thread state、durability modes、time travel replay/fork、checkpoint_ns）；**Store**（长期记忆、命名空间、语义搜索）；**Streaming**（values/updates/messages/custom/checkpoints/tasks/debug、subgraphs、v2 StreamPart）；**Interrupts**（`interrupt()` + `Command(resume=…)` + `response_schema`）；**Fault tolerance**（RetryPolicy、timeout/TimeoutPolicy、error_handler、graceful drain）；**Subgraphs**；Runtime context/`context_schema`；node cache/retry/timeout/error_handler defaults；图可视化；graph migrations/backward compatibility |
 | **LangChain 1.x（Agent 框架）** | `create_agent`（model/tools/prompt/middleware/structured output）；**22 个内置 middleware**（tool error/retry、model retry/fallback/refusal、summarization、HITL、model/tool call limit、PII、todo、tool selector、model router、auto mode、tool search、shell、filesystem、subagent、rubric grading、file search、context editing、tool emulator）；多 Agent 模式（subagents/handoffs/router/skills/custom workflow）；内置 MCP；RAG 全栈（loader/splitter/embedding/vector store/retriever/rerank） |
-| **Deep Agents（Agent Harness）** | 规划、子 Agent（同步/异步/动态）、文件系统后端与权限、Skills、Memory、上下文工程、Sandboxes、Browser、Interpreters、Rubric、AG-UI/ACP 协议 |
+| **Deep Agents（Agent Harness）** | 规划、子 Agent（同步/异步/动态）、文件系统后端与权限、Skills、Memory、上下文工程、Sandboxes、Browser、Interpreters、Rubric、AG-UI/ACP 协议 → **正式纳入**：`deep_agent` 节点类型（阶段 3 v1：同步子 Agent/state·store·受限 filesystem backend/permissions/skills/HITL/rubric；阶段 6 沙箱；阶段 7 异步子 Agent/Browser/Interpreters/AG-UI·ACP） |
 | **LangSmith Agent Server（原 LangGraph Platform）** | Assistants（可版本化配置）、Threads、Runs（后台/流式/取消/加入）、Cron jobs、Webhooks、Double-texting（enqueue/reject/interrupt/rollback）、Store API、Auth & access control、自定义路由/store/checkpointer/中间件/lifespan/加密、TTL、semantic search、**MCP 端点、A2A 端点**、任务队列（Postgres+Redis）、部署模式（单机 / API+队列拆分 / 分布式）、部署选项（Cloud / Hybrid / 自托管 / Standalone）、LangGraph CLI（dev/build/up/deploy）与 `langgraph.json` |
 | **LangSmith Studio / 平台** | Studio（图可视化、graph/chat 模式、assistants/threads、time travel、prompt 迭代、数据集实验、1-click deploy、no-code agent）；Observability（trace/thread/monitor/insights）；Evaluation（dataset / code & LLM-as-judge & pairwise / experiment / 离线+在线评测 / 采样）；Annotation Queues & Feedback；Prompt Hub & Context Hub；Engine（生产失败检测→根因→修复 PR）；Fleet；LLM/Tool Gateway；Sandboxes |
 | **前端** | `useStream`、生成式 UI、branching chat、time travel、HITL UI、消息队列、流 join/rejoin、AG-UI |
@@ -132,6 +132,7 @@ flowchart TB
 8. **可观测与质量闭环**：每 Run 一根 trace + 节点/模型/工具/检索 span + 终态摘要；静态审计、自动仿真、诊断、评测门禁、Copilot 提案（确认后写草稿）。
 9. **多 Agent 与子图组合**：subgraph/subagent/router/Send；「决策节点」把自然语言规则编译成结构化输出路由（承接 Parlant Guidelines 的易用性）。
 10. **安全治理**：PII/审核/注入防护中间件、工具审批、沙箱、Authz/多租户、审计日志、限流、密钥引用不入定义。
+11. **Deep Agents harness 一等支持**：`deep_agent` 节点（`create_deep_agent`）——subagents / backend（state/store/filesystem[/sandbox]）/ permissions（read·write allow·deny·interrupt）/ skills / memory / interrupt_on / rubric / planning；**默认 state backend、无宿主 FS/shell**，沙箱与异步子 Agent 分阶段演进（详见 [03 §5.6](./03-架构与核心设计.md)）。
 
 ---
 
@@ -143,7 +144,7 @@ flowchart TB
 flowchart LR
     P0["阶段0<br/>环境与选型验证"] --> P1["阶段1<br/>Spec→Graph 编译器<br/>+ Runtime MVP"]
     P1 --> P2["阶段2<br/>BFF + Web 工作台<br/>版本/试跑/画布"]
-    P2 --> P3["阶段3<br/>工具·技能·MCP·检索·记忆"]
+    P2 --> P3["阶段3<br/>工具·技能·MCP·检索·记忆<br/>Deep Agent v1"]
     P2 --> P4["阶段4<br/>HITL·多Agent·渠道"]
     P3 --> P5["阶段5<br/>质量工程<br/>观测/仿真/评测/Copilot"]
     P4 --> P5
@@ -156,11 +157,11 @@ flowchart LR
 | 0 | 环境与选型验证 | 1 周 | compose 栈、LangGraph spike（checkpointer/interrupt/stream/time-travel）、Studio 兼容性验证、项目骨架/CI |
 | 1 | 编译器 + Runtime MVP | 2~3 周 | `agent-spec` schema、节点/边编译器、校验/lint、GraphRegistry、thread/run/SSE、Postgres checkpointer、trace |
 | 2 | BFF + Web 工作台 | 3 周 | 定义/版本/发布/回滚/差异、Graph 画布、State/Rules/Tools 模块、试跑 Playground（状态检查/中断响应/时间旅行） |
-| 3 | 工具·技能·MCP·检索·记忆 | 2~3 周 | 工具注册（HTTP/内置/MCP/Skill）、检索节点+rerank/融合、Store 记忆与浏览器、中间件配置 |
+| 3 | 工具·技能·MCP·检索·记忆 + **Deep Agent v1** | 3~4 周 | 工具注册（HTTP/内置/MCP/Skill）、检索节点+rerank/融合、Store 记忆与浏览器、中间件配置、`deep_agent` 节点最小集（同步子 Agent/backend/permissions/skills/HITL/rubric） |
 | 4 | HITL·多Agent·渠道 | 3 周 | 审批中心/人工转接、子 Agent/子图/决策节点、Cron/Webhook/Widget、MCP/A2A 端点（可选） |
 | 5 | 质量工程 | 3 周 | 观测页、artifact、静态审计、自动仿真 v1、会话诊断、评测中心、Copilot（create/repair） |
-| 6 | 生产化 | 3~4 周 | 多 pod worker（租约/fencing/Streams/DLQ）、按需加载、发布/评测门禁、限流/审计/租户、指标告警、压测 |
-| 7 | 平台化 | 持续 | 模板库、版本×渠道矩阵、渠道适配（钉钉/飞书）、技能治理、沙箱增强 |
+| 6 | 生产化 | 3~4 周 | 多 pod worker（租约/fencing/Streams/DLQ）、按需加载、发布/评测门禁、限流/审计/租户、指标告警、压测、**Deep Agent 沙箱** |
+| 7 | 平台化 | 持续 | 模板库、版本×渠道矩阵、渠道适配（钉钉/飞书）、技能治理、沙箱增强、**Deep Agents 高级能力（异步子 Agent/Browser/Interpreters/AG-UI·ACP）** |
 
 **首个可演示闭环（阶段 0~2，约 5~6 周）**：描述/导入 → 生成 Spec → 图工作台编辑 → 校验 → 试跑（流式 + 状态检查 + interrupt 审批 + 时间旅行）→ 发布版本 → 通过 BFF SSE 问答 → Langfuse 链路可见。
 

@@ -131,6 +131,7 @@ paths:
 - 事件目录（`type`）：
   - 生命周期：`run.created`、`run.status`（`pending|running|success|error|interrupted|timeout|cancelled`）、`run.completed`、`run.error`、`run.cancelled`
   - 执行：`node.start`、`node.end`、`state.update`、`values`（完整快照，按需/节流）、`message.delta`、`custom`
+  - Deep Agents：`subagent.start`、`subagent.delta`、`subagent.end`（`{parent_node, subagent, ns?, status, output?}`；来自 `stream_subgraphs=True` 的带 namespace 事件）；`todo.updated`、`rubric.iteration` 走 `custom`
   - 人工：`interrupt.requested`（`{interrupt_id, payload, response_schema}`）、`interrupt.resolved`
   - 保活：注释行 `: heartbeat`（每 15s）；`retry: 3000` 建议重连间隔
 - 重连：浏览器 `Last-Event-ID` 头（或 query `last_event_id`）恢复缺失事件；server 从旁路台账重放后继续；无法恢复时发送 `run.status` 当前快照后正常关闭。

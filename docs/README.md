@@ -29,6 +29,7 @@
 | [13-记忆Memory](./02-concepts/13-记忆Memory.md) | Memory |
 | [14-工作流与智能体模式](./02-concepts/14-工作流与智能体模式.md) | Workflows and agents |
 | [15-函数式API](./02-concepts/15-函数式API.md) | Functional API overview |
+| [16-DeepAgents](./02-concepts/16-DeepAgents.md) | Deep Agents overview / customization / subagents / backends / permissions / skills / HITL / rubric / streaming（**已纳入正式规划**） |
 
 ## 03-production（生产化）
 

@@ -156,6 +156,8 @@ Document loaders · Text splitters（递归/token/结构感知/语义/小到大�
 
 Agent harness：规划/任务清单、**Subagents**（同步/异步后台/动态）、**Filesystem backends**（虚拟/路由/策略）、**Skills**、**Memory**、Context engineering、**Sandboxes**（隔离代码执行）、**Browser use**、Interpreters（轻代码/工具编排）、**Permissions**（声明式文件权限规则）、Multimodal、Rubric grading、HITL、Streaming、Fault tolerance（rate limit/retry/fallback）、交付协议 **AG-UI / ACP**、前端模式（subagent streaming/todo list/sandbox UI）。
 
+> **本项目落点（正式纳入规划）**：作为 `deep_agent` 节点类型接入（`deepagents` OSS SDK，`create_deep_agent`）——阶段 3 v1（同步子 Agent/state·store·受限 filesystem backend/permissions/skills/memory/HITL/rubric/流式），阶段 6 沙箱，阶段 7 异步子 Agent/Browser/Interpreters/AG-UI·ACP。设计契约见 `plan/03-架构与核心设计.md` §5.6 / §9.1，中文文档见 `docs/02-concepts/16-DeepAgents.md`。
+
 ---
 
 ## 3. LangSmith Agent Server（原 LangGraph Platform / LangGraph Server）

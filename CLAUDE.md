@@ -74,9 +74,10 @@
 5. **持久化**：Postgres 为权威（定义/版本/台账/runs/interrupts/checkpoints/store/评测）；Redis 队列/Streams/租约/发布锁/限流；MinIO artifact/技能；正确性不依赖进程内存。
 6. **HITL 一等公民**：`human` 节点（`interrupt(payload, response_schema=…)`）+ `Command(resume=…)`；工具审批 middleware；审批中心 Console；超时/过期；resume 会重跑节点（副作用节点要拆开/幂等）。
 7. **API 规范**（详见 `api-contracts.md`）：`/api/v1`；`application/problem+json`（RFC 9457：`type/title/status/detail/code/errors[]`）；`Idempotency-Key`；`ETag`/`If-Match`（412）；cursor 分页 `{items,next_cursor,has_more}`；SSE 统一信封 `{seq, ts, run_id, thread_id, type, data}` + `id`/`event`/`Last-Event-ID`/hbt；破坏性变更 → `/api/v2` + Deprecation/Sunset；请求 schema `extra="forbid"`；JSON `snake_case`；请求 id 用带前缀 opaque string。
-8. **时间一律 UTC**（DB naive UTC，API ISO 8601 `Z`）；**服务间直连 `trust_env=False` + timeout**（本机代理陷阱）；**禁止打印密钥/PII/完整 prompt/工具原文**。
-9. **Web feature-sliced**：`app/ → features/ → shared/`；API/SSE 只经 `shared/api`；feature 只通过 `index.ts` 对外。
-10. **观测**：每个 run 一根 trace（根 span metadata + 终态摘要 node_path/tools/interrupts/tokens/latency/degraded）；node/model/tool/retrieval span；artifact 归档；观测失败降级不影响主链路。
+8. **Deep Agents（`deep_agent` 节点）**：`create_deep_agent` 声明式配置（subagents / backend[state·store·filesystem·sandbox] / permissions[read·write allow·deny·interrupt] / skills / memory / interrupt_on / rubric / planning）；**默认 state backend、无宿主 FS/shell**；`deepagents` 仅允许在 `compilation/infrastructure` 与 `execution/infrastructure` import；SSE 增加 `subagent.*`、`todo.updated`（详见 `plan/03` §5.6/§9.1）。
+9. **时间一律 UTC**（DB naive UTC，API ISO 8601 `Z`）；**服务间直连 `trust_env=False` + timeout**（本机代理陷阱）；**禁止打印密钥/PII/完整 prompt/工具原文**。
+10. **Web feature-sliced**：`app/ → features/ → shared/`；API/SSE 只经 `shared/api`；feature 只通过 `index.ts` 对外。
+11. **观测**：每个 run 一根 trace（根 span metadata + 终态摘要 node_path/tools/interrupts/tokens/latency/degraded）；node/model/tool/retrieval span；artifact 归档；观测失败降级不影响主链路。
 
 ## 五、目标目录地图（实现时按此落位）
 
@@ -93,7 +94,7 @@ langgraph-agent/
 
 ## 六、术语对照
 
-AgentSpec=Agent 定义（图+提示词+工具+中间件+记忆+HITL） · Graph=图 · Node=节点 · Edge/Conditional edge=边/条件边 · StateChannel=状态通道 · Thread=会话线程（checkpointer） · Run=一次运行 · Interrupt=中断（审批/补输入/转人工） · Checkpoint=检查点 · Store=长期记忆 · Compile=编译（Spec→CompiledStateGraph） · Publish=发布（切指针） · Draft=草稿槽 · Simulation=自动仿真 · Diagnosis=会话诊断 · Evaluation=评测（dataset/evaluator/experiment） · Copilot=配置 Copilot（create/repair，只写草稿）。
+AgentSpec=Agent 定义（图+提示词+工具+中间件+记忆+HITL） · Graph=图 · Node=节点 · Edge/Conditional edge=边/条件边 · StateChannel=状态通道 · Thread=会话线程（checkpointer） · Run=一次运行 · Interrupt=中断（审批/补输入/转人工） · Checkpoint=检查点 · Store=长期记忆 · Compile=编译（Spec→CompiledStateGraph） · Publish=发布（切指针） · Draft=草稿槽 · Simulation=自动仿真 · Diagnosis=会话诊断 · Evaluation=评测（dataset/evaluator/experiment） · Copilot=配置 Copilot（create/repair，只写草稿） · Deep Agent=Deep Agents harness 节点（`deep_agent`，规划/文件系统/子 Agent/技能/权限/沙箱）。
 
 ## 七、当前进度与下一步
 

@@ -13,10 +13,10 @@ paths:
 | **identity** | 认证、鉴权上下文、租户、用户、权限点、Token/Membership | users/tenants/memberships（或外部 IAM 适配） | `AuthContext`、`PermissionChecker` |
 | **authoring** | Agent 生命周期：agent、agent spec 草稿槽、版本、发布/回滚/差异、图布局、静态审计、配置 Copilot 提案/对话 | `agents`、`agent_specs`、`published_pointers`、`graph_layouts`、`agent_audits`、`config_proposals/conversations/messages` | `AgentPublished` 等事件；runtime 网关端口 |
 | **execution** | Thread/Run 代理与台账、消息历史、Interrupt 列表与解决、人工协同（handoff/console）、SSE 透传 | `threads`、`runs`、`thread_messages`、`interrupts`、`handoff_*` | `ThreadCreated`、`RunFinished`、`InterruptRequested` 事件 |
-| **assets** | 工具注册表、技能市场、MCP 服务器、检索器、知识库集合/文档 | `tools`、`skills`、`skill_runs`、`mcp_servers`、`retrievers`、`knowledge_*` | `ToolCatalog` 契约 |
+| **assets** | 工具注册表、技能市场（含 Deep Agent 的 `skills[]` 目录，SKILL.md）、MCP 服务器、检索器、知识库集合/文档、沙箱会话记录（阶段 6） | `tools`、`skills`、`skill_runs`、`mcp_servers`、`retrievers`、`knowledge_*`、`sandbox_sessions` | `ToolCatalog` 契约；`SkillsPort` |
 | **quality** | 自动仿真、会话诊断、评测（dataset/evaluator/experiment/result）、用户反馈 | `sim_configs`、`sim_runs`、`diagnoses`、`eval_*`、`feedback` | `QualityEvidence` 契约（供 authoring Copilot 读取） |
 | **channels** | Widget、Cron、Webhook、部署（version×channel） | `widget_deployments`、`cron_jobs`、`webhooks`、`deployments` | 公共 widget API、渠道事件 |
-| **platform** | 平台设置、密钥引用解析、审计日志、任务租约、发布锁、限流 | `platform_settings`、`audit_log`、`task_leases`、`idempotency_keys` | `SettingsPort`、`AuditPort`、`LockPort` |
+| **platform** | 平台设置、密钥引用解析（含 `sandbox` provider 配置/凭据引用）、审计日志、任务租约、发布锁、限流 | `platform_settings`、`audit_log`、`task_leases`、`idempotency_keys` | `SettingsPort`、`AuditPort`、`LockPort` |
 
 - 跨 context 依赖示例：`authoring` 发布前需要 `quality` 的评测门禁结果 → 通过 `quality.application.contracts` 的只读 Query 契约，**不直接读 `quality` 表/仓储**；`execution` 需要 agent 版本信息 → 通过 `authoring` 公开契约。
 - 禁止把「所有 service 放一个 services/」；每个 context 自己维护 `use_cases/`。

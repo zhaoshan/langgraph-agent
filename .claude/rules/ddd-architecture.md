@@ -37,8 +37,8 @@ presentation ──► application ──► domain
 
 | 层 | 允许依赖 | 禁止依赖 |
 |---|---|---|
-| `domain` | Python 标准库、`shared`（无业务 kernel）、typing/dataclasses、pydantic（仅值对象/模型） | **fastapi/starlette、sqlalchemy/alembic、langgraph/langchain、httpx/requests、redis、boto3/minio、其它 context 的任何层**；任何 I/O |
-| `application` | `domain`、`shared`、自身端口 Protocol、dataclasses/pydantic DTO | Web 框架、ORM、数据库驱动、LangGraph/LangChain、HTTP 客户端、Redis/MinIO、其它 context 的非契约实现 |
+| `domain` | Python 标准库、`shared`（无业务 kernel）、typing/dataclasses、pydantic（仅值对象/模型） | **fastapi/starlette、sqlalchemy/alembic、langgraph/langchain/deepagents、httpx/requests、redis、boto3/minio、其它 context 的任何层**；任何 I/O |
+| `application` | `domain`、`shared`、自身端口 Protocol、dataclasses/pydantic DTO | Web 框架、ORM、数据库驱动、LangGraph/LangChain/Deep Agents、HTTP 客户端、Redis/MinIO、其它 context 的非契约实现 |
 | `infrastructure` | `domain`、`application`（实现其端口）、第三方 SDK | 直接调用 `presentation` |
 | `presentation` | `application`（用例/DTO）、`shared`（错误/鉴权上下文）、DI 装配 | `domain` 仓储实现、`infrastructure` 具体类（应由 composition root 注入）、直接 SQL/HTTP |
 | `bootstrap`/`main.py` | 全部（唯一装配点） | 业务逻辑（只做 wiring、middleware、lifespan、异常处理器注册） |
@@ -97,7 +97,7 @@ presentation ──► application ──► domain
 - 持久化：`infrastructure/persistence/models.py`（SQLAlchemy ORM，独立于 domain）、`mappers.py`（ORM ↔ 领域对象，显式字段映射）、`repositories.py`（实现 domain Protocol，读取后经 mapper 还原领域对象）、`unit_of_work.py`（session 生命周期 + 事务）。
 - 迁移：`migrations/`（Alembic）或幂等 `ensure_schema`（information_schema 检查再 ALTER，兼容已有数据；不得破坏数据）。
 - 外部适配器（**Anti-Corruption Layer**）：
-  - `infrastructure/engine/langgraph_engine.py`：实现 `GraphEnginePort`（`compile`, `stream`, `resume`, `get_state`, `state_history`, `update_state/fork`, `cancel`），把领域 DTO 映射为 LangGraph 的 config/Command/stream mode；**这是唯一 import `langgraph`/`langchain` 的地方**（application/domain 不得感知 LangGraph 类型）。
+  - `infrastructure/engine/langgraph_engine.py`：实现 `GraphEnginePort`（`compile`, `stream`, `resume`, `get_state`, `state_history`, `update_state/fork`, `cancel`），把领域 DTO 映射为 LangGraph 的 config/Command/stream mode；**`langgraph`/`langchain`/`deepagents` 只允许在 runtime 的 `compilation/infrastructure`（节点编译/图装配）与 `execution/infrastructure/engine`（执行适配）中 import**（application/domain 不得感知框架类型）。Deep Agent 通过 `FilesystemBackendPort`/`SandboxPort`/`SkillsPort`/`MemoryPort` 注入，沙箱只在 infrastructure 实现。
   - `infrastructure/gateway/runtime_client.py`（server → runtime internal API，httpx `trust_env=False` + timeout）、`infrastructure/queue/redis_streams.py`、`infrastructure/storage/minio_store.py`、`infrastructure/tracing/langfuse_tracer.py`。
   - 上游错误统一转换为 `ExternalServiceError`/领域错误（附带可安全暴露的 code），不得把第三方异常/堆栈泄给上层/前端。
 - 缓存/队列/事件实现全部在此层；进程内缓存只能作为加速层，正确性状态落在 DB/对象存储。

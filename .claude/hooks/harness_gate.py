@@ -216,12 +216,12 @@ def scan_file_policy(rel: str, *, only_changed_lines: bool = True) -> list[str]:
 DDD_FORBIDDEN_BY_LAYER: dict[str, set[str]] = {
     # DDD 依赖规则：domain 不依赖任何 Web/ORM/LLM/存储/队列框架
     "domain": {"fastapi", "starlette", "sqlalchemy", "alembic", "langgraph", "langchain",
-               "langchain_core", "httpx", "requests", "redis", "boto3", "minio", "aiobotocore"},
+               "langchain_core", "deepagents", "httpx", "requests", "redis", "boto3", "minio", "aiobotocore"},
     # application 可依赖 domain + ports；不得直接依赖框架与基础设施实现
     "application": {"fastapi", "starlette", "sqlalchemy", "alembic", "langgraph", "langchain",
-                    "langchain_core", "httpx", "requests", "redis", "boto3", "minio", "aiobotocore"},
+                    "langchain_core", "deepagents", "httpx", "requests", "redis", "boto3", "minio", "aiobotocore"},
     # presentation 只编排 use case；不得直连基础设施
-    "presentation": {"sqlalchemy", "alembic", "langgraph", "langchain", "langchain_core",
+    "presentation": {"sqlalchemy", "alembic", "langgraph", "langchain", "langchain_core", "deepagents",
                      "redis", "boto3", "minio", "aiobotocore"},
 }
 DDD_LAYER_FORBIDDEN_INNER_IMPORTS: dict[str, tuple[str, ...]] = {

@@ -1,0 +1,182 @@
+{
+  "schema_version": "1.0",
+  "agent": {
+    "id": "agent-deep-research-demo",
+    "name": "深度研究助手（Deep Agent 示例）",
+    "description": "演示 deep_agent 节点：子 Agent（上下文隔离）、虚拟文件系统后端、权限规则、skills 按需加载、memory、HITL interrupt_on、rubric 自评迭代、todo 规划与子 Agent 流式。",
+    "tags": ["demo", "deep-agent", "research"],
+    "default_language": "zh-CN"
+  },
+  "models": {
+    "default": {"provider": "openai", "name": "gpt-4.1", "temperature": 0.2, "max_tokens": 4096},
+    "fast": {"provider": "openai", "name": "gpt-4.1-mini", "temperature": 0}
+  },
+  "prompts": {
+    "p_system": {
+      "name": "研究主管系统提示",
+      "template": "你是研究助理主管。先规划任务（todo），再按需委派子 Agent；大段中间结果写入 /workspace/notes/ 并引用，不要全部塞进上下文。最终产出结构化报告。",
+      "variables": []
+    },
+    "p_sub_web": {
+      "name": "检索子 Agent 提示",
+      "template": "你负责检索与信息核对，返回带来源的摘要，不编造。",
+      "variables": []
+    },
+    "p_sub_writer": {
+      "name": "撰写子 Agent 提示",
+      "template": "你负责把 /workspace/notes/ 中的材料整理为报告草稿。",
+      "variables": []
+    }
+  },
+  "state": {
+    "channels": [
+      {"name": "messages", "type": "messages", "reducer": "add_messages", "description": "对话历史"},
+      {"name": "topic", "type": "string", "default": "", "description": "研究主题"},
+      {"name": "notes", "type": "list", "reducer": "replace", "default": [], "description": "研究笔记（大结果可落文件）"},
+      {"name": "report", "type": "string", "default": "", "description": "最终报告"}
+    ],
+    "context_schema": {
+      "fields": [
+        {"name": "tenant_id", "type": "string"},
+        {"name": "user_id", "type": "string"},
+        {"name": "workspace_id", "type": "string"},
+        {"name": "locale", "type": "string", "default": "zh-CN"}
+      ]
+    }
+  },
+  "graph": {
+    "entry": "deep_research",
+    "recursion_limit": 60,
+    "nodes": [
+      {
+        "id": "deep_research",
+        "type": "deep_agent",
+        "title": "Deep Agent 研究主管",
+        "model": "default",
+        "prompt": "p_system",
+        "tools": ["tavily_search", "webfetch"],
+        "middleware": ["summarization"],
+        "subagents": [
+          {
+            "name": "web_researcher",
+            "description": "检索并核对公开资料，返回带来源的摘要",
+            "prompt": "p_sub_web",
+            "model": "fast",
+            "tools": ["tavily_search", "webfetch"]
+          },
+          {
+            "name": "report_writer",
+            "description": "把 /workspace/notes/ 中的材料整理成报告草稿",
+            "prompt": "p_sub_writer",
+            "model": "default",
+            "tools": []
+          }
+        ],
+        "backend": {
+          "type": "state",
+          "paths": {"workspace": "/workspace"}
+        },
+        "permissions": [
+          {"operations": ["read"], "paths": ["/workspace/**"], "mode": "allow"},
+          {"operations": ["write"], "paths": ["/workspace/**"], "mode": "allow"},
+          {"operations": ["write"], "paths": ["/workspace/final/**"], "mode": "interrupt"},
+          {"operations": ["read", "write"], "paths": ["/etc/**", "/**/.env", "/**/secrets/**"], "mode": "deny"}
+        ],
+        "skills": ["skl_research_writer"],
+        "memory": ["/workspace/AGENTS.md"],
+        "planning": {"enabled": true},
+        "interrupt_on": {"tavily_search": false, "webfetch": false},
+        "rubric": {
+          "criteria": [
+            "报告包含研究问题、关键发现、证据来源与局限",
+            "每个关键结论都有来源标注",
+            "不包含未经证实的断言"
+          ],
+          "max_iterations": 2,
+          "judge_model": "fast"
+        },
+        "max_iterations": 12,
+        "tags": ["deep-agent"]
+      },
+      {
+        "id": "review",
+        "type": "human",
+        "title": "报告人工确认",
+        "kind": "review",
+        "prompt_template": "请审阅最终报告并确认或编辑：{{report}}",
+        "response_schema": {
+          "type": "object",
+          "required": ["approved"],
+          "properties": {"approved": {"type": "boolean"}, "edited_report": {"type": "string"}}
+        },
+        "timeout_seconds": 86400,
+        "on_timeout": "finish"
+      },
+      {"id": "finish", "type": "end"}
+    ],
+    "edges": [
+      {"from": "deep_research", "to": "review"},
+      {"from": "review", "to": "finish"}
+    ]
+  },
+  "tools": [
+    {
+      "id": "tavily_search",
+      "name": "tavily_search",
+      "description": "联网检索公开资料",
+      "type": "builtin",
+      "config": {"builtin": "tavily_search"},
+      "input_schema": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {"query": {"type": "string"}, "max_results": {"type": "integer", "default": 5}}
+      },
+      "timeout_seconds": 20,
+      "retry": {"max_attempts": 2},
+      "consequential": false
+    },
+    {
+      "id": "webfetch",
+      "name": "webfetch",
+      "description": "获取公开网页内容（SSRF 白名单）",
+      "type": "builtin",
+      "config": {"builtin": "webfetch"},
+      "input_schema": {"type": "object", "required": ["url"], "properties": {"url": {"type": "string"}}},
+      "timeout_seconds": 15,
+      "consequential": false
+    }
+  ],
+  "mcp_servers": [],
+  "retrievers": [],
+  "middleware": [
+    {"type": "summarization", "max_tokens_before_summary": 12000, "messages_to_keep": 20},
+    {"type": "tool_error"},
+    {"type": "tool_retry", "max_retries": 2, "on_failure": "continue"},
+    {"type": "model_call_limit", "max_calls": 40}
+  ],
+  "memory": {
+    "checkpointer": {"durability": "async"},
+    "store": {
+      "namespaces": ["agent:{agent_id}", "user:{tenant_id}:{user_id}", "thread:{thread_id}"],
+      "ttl_days": 180
+    }
+  },
+  "interrupts": {"default_timeout_seconds": 86400, "on_timeout": "handoff"},
+  "guardrails": {
+    "input": [{"type": "prompt_injection", "action": "block"}],
+    "output": [{"type": "pii", "mode": "mask"}]
+  },
+  "subgraphs": [],
+  "runtime": {
+    "durability": "async",
+    "recursion_limit": 60,
+    "run_timeout_seconds": 600,
+    "max_concurrency": 4,
+    "tags": ["studio", "deep-agent"]
+  },
+  "evaluation": {"dataset_ids": [], "gate": {"enabled": false, "min_pass_rate": 0.9}},
+  "deployment": {"channels": ["widget"]},
+  "metadata": {
+    "notes": "deep_agent 节点示例（plan/03 §5.6）：phase 3 v1 支持 state/store/受限 filesystem backend、同步 subagents、permissions、skills、memory、interrupt_on、rubric、planning；sandbox backend / async subagents 属阶段 6/7 扩展。"
+  }
+}

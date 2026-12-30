@@ -40,7 +40,7 @@ langgraph-agent-runtime/app/
 │   ├── tools/
 │   │   ├── domain/              # ToolResult, ToolCallSpec, Evidence, Artifact, errors
 │   │   ├── application/         # execute_tool.py、search_retriever.py、fuse_evidence.py、ports.py
-│   │   ├── infrastructure/      # http_tool.py、builtin_tools.py、mcp_client.py、skill_runner.py、retrieval_ragflow.py、fusion.py、artifacts.py
+│   │   ├── infrastructure/      # http_tool.py、builtin_tools.py、mcp_client.py、skill_runner.py、retrieval_ragflow.py、fusion.py、artifacts.py、sandbox/（阶段 6：SandboxPort 实现）
 │   │   └── presentation/        # 如需内部端点（工具目录/健康）
 │   ├── observability/
 │   │   ├── domain/ application/ # RunTraceSummary, SpanPort
@@ -53,7 +53,8 @@ langgraph-agent-runtime/app/
 
 ## 3. LangGraph 边界（关键）
 
-- **只有 `contexts/execution/infrastructure/engine/**`（及 compilation 编译装配时生成 LangGraph 图对象）可以 import `langgraph`/`langchain`**；domain/application 只依赖 `GraphEnginePort`/`NodeCompilerPort` 等 Protocol。
+- **只有 `contexts/execution/infrastructure/engine/**` 与 `contexts/compilation/infrastructure/**` 可以 import `langgraph`/`langchain`/`deepagents`**；domain/application 只依赖 `GraphEnginePort`/`NodeCompilerPort`/`DeepAgentPort` 等 Protocol。
+- **Deep Agents（`deep_agent` 节点，见 plan/03 §5.6/§9.1）**：编译在 `compilation/infrastructure/node_types/deep_agent.py` → `create_deep_agent(...)`；subagents/backend/permissions/skills/memory/interrupt_on/rubric/planning 由 Spec 驱动；**默认 `state` backend（无宿主 FS / 无 shell·execute）**；`filesystem` backend 必须 `root_dir` 白名单（workspace）；`sandbox` backend 仅在阶段 6（隔离+资源/网络/超时限额，记 `sandbox_sessions`）；`execute`/shell 必须审批（`interrupt_on`）× 沙箱；子 Agent 继承父权限，不得放宽；`permissions.mode=interrupt` 与 `interrupt_on` 复用统一 interrupt/审批中心；`stream_subgraphs=True` 子 Agent 事件映射为 SSE `subagent.start/delta/end`（带 `parent_node/subagent/ns`），`todo.updated`/`rubric.iteration` 走 custom 事件。
 - `GraphEnginePort` 最小契约（示意）：`compile(spec) -> CompiledGraph|SpecFingerprint`、`stream(thread_id, input, config) -> AsyncIterator[RunEvent]`、`resume(thread_id, interrupt_id?, value)`、`get_state(thread_id)`、`state_history(thread_id)`、`update_state/fork(thread_id, checkpoint_id, update)`、`cancel(run_id)`。
 - 适配器负责：LangGraph config 组装（`thread_id` = 内部 thread id；`checkpoint_ns` 隔离）、stream mode 聚合（`values/updates/messages/custom/tasks/checkpoints`，`subgraphs=True`，`version="v2"`）、`Command(resume=...)`、`get_state_history`、错误类型转换（`NodeTimeoutError`/`GraphRecursionError` → 领域错误码）。
 - **版本隔离**：编译结果按 `(spec_hash, compiler_version)` 缓存；实例键 `{agent_id}@{version}` / `@draft`；thread 绑定 `agent_version`（不允许静默换图）；不同实例 thread 命名空间隔离。
