@@ -56,3 +56,6 @@
 - [spikes/01-阶段0选型验证报告.md](./spikes/01-阶段0选型验证报告.md)：阶段 0 环境搭建与选型验证（Docker 栈、LangGraph 原语 spike、Langfuse 回调、React Flow、自建 runtime vs Agent Server 评分）
 
 - [specs/phase1-compiler-runtime.md](./specs/phase1-compiler-runtime.md)：阶段 1 Spec→Graph 编译器 + Runtime MVP 规格、AC 映射与验证命令
+
+- [specs/phase2-bff-web.md](./specs/phase2-bff-web.md)：阶段 2 BFF + Web 工作台规格、AC 映射、评测预留数据模型
+- [spikes/03-阶段2BFF与工作台验证报告.md](./spikes/03-阶段2BFF与工作台验证报告.md)：阶段 2 验证结果

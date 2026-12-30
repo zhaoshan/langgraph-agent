@@ -1,7 +1,7 @@
 # 基于 LangGraph 的 Agent Studio · 项目入口（CLAUDE.md）
 
 > 给 Claude 看的项目总入口：定位、文档地图、目标架构、研发 Harness、关键约定都在这里。
-> 当前状态：**阶段 0/1 已完成（2026-12-30）**——本地依赖栈、三应用骨架、AgentSpec→LangGraph 编译器（compilation context）、Runtime MVP（execution/observability context：thread/run/SSE/interrupt/fork/registry）、示例 Spec 与 E2E 验证均已落地；阶段 2（BFF + Web 工作台）待开始。详见 `docs/specs/phase0-environment.md`、`docs/specs/phase1-compiler-runtime.md`。
+> 当前状态：**阶段 0/1/2 已完成（2026-12-30）**——本地依赖栈、三应用骨架、编译器 + Runtime MVP、BFF（authoring/execution/quality 预留评测）+ Web 工作台（构建/React Flow/Playground/版本/评测预留）均已落地并端到端通过；阶段 3（工具·技能·MCP·检索·记忆 + Deep Agent v1）待开始。详见 `docs/specs/phase0-environment.md`、`docs/specs/phase1-compiler-runtime.md`、`docs/specs/phase2-bff-web.md`。
 
 ## 一、这是什么
 
