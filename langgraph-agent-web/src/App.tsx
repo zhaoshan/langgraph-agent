@@ -1,5 +1,5 @@
-import { GraphCanvasPage } from './features/build/graph/GraphCanvasPage'
+import AppRouter from './app/router'
 
 export default function App() {
-  return <GraphCanvasPage />
+  return <AppRouter />
 }
