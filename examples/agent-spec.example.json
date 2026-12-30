@@ -1,0 +1,305 @@
+{
+  "schema_version": "1.0",
+  "agent": {
+    "id": "agent-service-demo",
+    "name": "智能客服示例（LangGraph Studio）",
+    "description": "演示多步业务流程：意图路由 → 知识检索/账户查询 → 人工审批 → 回复",
+    "tags": ["demo", "customer-service"],
+    "default_language": "zh-CN"
+  },
+  "models": {
+    "default": {
+      "provider": "openai",
+      "name": "gpt-4.1-mini",
+      "temperature": 0.2,
+      "max_tokens": 2048,
+      "fallbacks": [
+        {"provider": "openai", "name": "gpt-4.1"}
+      ]
+    },
+    "fast": {
+      "provider": "openai",
+      "name": "gpt-4.1-mini",
+      "temperature": 0
+    }
+  },
+  "prompts": {
+    "p_system": {
+      "name": "客服系统提示",
+      "template": "你是 {{agent_name}} 的客服助手。回答须基于工具或检索结果，不得编造。涉及退款、修改账户等敏感操作必须先申请人工审批。用户语言：{{locale}}。",
+      "variables": ["agent_name", "locale"]
+    },
+    "p_router": {
+      "name": "意图路由",
+      "template": "根据用户消息选择下一步分支。可选分支：knowledge(知识问答)、account(账户/退款查询)、handoff(明确要求人工)。",
+      "variables": []
+    },
+    "p_greeting": {
+      "name": "开场白",
+      "template": "您好，我是智能客服，请问有什么可以帮您？"
+    }
+  },
+  "state": {
+    "channels": [
+      {"name": "messages", "type": "messages", "reducer": "add_messages", "description": "对话历史"},
+      {"name": "intent", "type": "string", "default": "", "description": "路由结果"},
+      {"name": "customer_profile", "type": "object", "reducer": "merge", "default": {}, "description": "客户画像（来自 Store）"},
+      {"name": "retrieved_docs", "type": "list", "reducer": "replace", "default": [], "description": "检索证据"},
+      {"name": "approval", "type": "object", "reducer": "merge", "default": {}, "description": "审批结果"}
+    ],
+    "context_schema": {
+      "fields": [
+        {"name": "tenant_id", "type": "string"},
+        {"name": "user_id", "type": "string"},
+        {"name": "channel", "type": "string"},
+        {"name": "locale", "type": "string", "default": "zh-CN"},
+        {"name": "request_id", "type": "string"}
+      ]
+    }
+  },
+  "graph": {
+    "entry": "load_memory",
+    "recursion_limit": 30,
+    "nodes": [
+      {
+        "id": "load_memory",
+        "type": "llm",
+        "title": "加载客户画像",
+        "model": "fast",
+        "prompt": "p_greeting",
+        "function": "load_customer_profile",
+        "tags": ["memory"]
+      },
+      {
+        "id": "intent_router",
+        "type": "router",
+        "title": "意图路由",
+        "mode": "llm_rules",
+        "model": "fast",
+        "prompt": "p_router",
+        "rules": [
+          {"when": "用户询问账户、订单、退款、账单等账户相关问题", "to": "account_agent", "priority": 10},
+          {"when": "用户明确要求转人工或投诉", "to": "transfer", "priority": 20},
+          {"when": "其它知识型问答", "to": "knowledge_agent", "priority": 0}
+        ],
+        "default": "knowledge_agent"
+      },
+      {
+        "id": "knowledge_agent",
+        "type": "agent",
+        "title": "知识问答 Agent",
+        "model": "default",
+        "prompt": "p_system",
+        "tools": ["search_kb", "webfetch"],
+        "middleware": ["summarization", "tool_error", "tool_retry", "model_fallback"],
+        "max_iterations": 6
+      },
+      {
+        "id": "retrieve_kb",
+        "type": "retrieval",
+        "title": "知识库检索",
+        "retrievers": ["kb_help_center"],
+        "query_from": "last_user_message",
+        "top_k": 5,
+        "min_score": 0.3,
+        "rerank": true,
+        "fusion": {
+          "enabled": true,
+          "min_final_score": 0.45,
+          "top_k": 6,
+          "weights": {"alpha": 0.4, "beta": 0.5, "gamma": 0.1, "delta": 0.0},
+          "use_llm_judge": false,
+          "max_prompt_chars": 12000
+        }
+      },
+      {
+        "id": "account_agent",
+        "type": "agent",
+        "title": "账户/退款处理 Agent",
+        "model": "default",
+        "prompt": "p_system",
+        "tools": ["search_kb", "get_account", "create_refund"],
+        "middleware": ["summarization", "tool_error", "tool_retry", "human_in_the_loop", "model_call_limit"],
+        "max_iterations": 8
+      },
+      {
+        "id": "approval",
+        "type": "human",
+        "title": "退款审批",
+        "kind": "approve",
+        "prompt_template": "是否批准执行：{{pending_tool_call}}",
+        "payload_from": "messages",
+        "response_schema": {
+          "type": "object",
+          "required": ["approved"],
+          "properties": {
+            "approved": {"type": "boolean"},
+            "note": {"type": "string"}
+          }
+        },
+        "timeout_seconds": 86400,
+        "on_timeout": "transfer"
+      },
+      {
+        "id": "transfer",
+        "type": "handoff",
+        "title": "转人工",
+        "queue": "default",
+        "reason": "user_request_or_approval_timeout"
+      },
+      {
+        "id": "reply",
+        "type": "template",
+        "title": "兜底回复",
+        "template": "抱歉，我暂时无法处理该请求，已为您转接人工客服。"
+      },
+      {"id": "finish", "type": "end"}
+    ],
+    "edges": [
+      {"from": "load_memory", "to": "intent_router"},
+      {"from": "intent_router", "to": [
+        {"when": "intent == 'account'", "to": "account_agent"},
+        {"when": "intent == 'handoff'", "to": "transfer"},
+        {"when": "intent == 'knowledge'", "to": "retrieve_kb"}
+      ], "default": "knowledge_agent"},
+      {"from": "retrieve_kb", "to": "knowledge_agent"},
+      {"from": "knowledge_agent", "to": "finish"},
+      {"from": "account_agent", "to": [
+        {"when": "state.approval_pending == true", "to": "approval"},
+        {"when": "state.needs_human == true", "to": "transfer"}
+      ], "default": "finish"},
+      {"from": "approval", "to": [
+        {"when": "approval.approved == true", "to": "account_agent"},
+        {"when": "approval.approved == false", "to": "reply"}
+      ], "default": "reply"},
+      {"from": "transfer", "to": "finish"},
+      {"from": "reply", "to": "finish"}
+    ]
+  },
+  "tools": [
+    {
+      "id": "search_kb",
+      "name": "search_kb",
+      "description": "检索帮助中心知识库",
+      "type": "builtin",
+      "config": {"builtin": "retriever_search", "retriever": "kb_help_center"},
+      "input_schema": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {"query": {"type": "string"}, "top_k": {"type": "integer", "default": 5}}
+      },
+      "timeout_seconds": 15,
+      "retry": {"max_attempts": 2},
+      "consequential": false
+    },
+    {
+      "id": "get_account",
+      "name": "get_account",
+      "description": "查询客户账户/订单信息",
+      "type": "http",
+      "config": {"method": "GET", "url": "https://api.example.com/accounts/{customer_id}", "secret_ref": "secret://crm_api_token", "headers": {"Authorization": "Bearer {{secret:crm_api_token}}"}},
+      "input_schema": {
+        "type": "object",
+        "required": ["customer_id"],
+        "properties": {"customer_id": {"type": "string"}}
+      },
+      "timeout_seconds": 10,
+      "retry": {"max_attempts": 3, "backoff": 1.5},
+      "idempotency_key": "{run_id}:{node_id}:{attempt}",
+      "consequential": false
+    },
+    {
+      "id": "create_refund",
+      "name": "create_refund",
+      "description": "创建退款单（敏感写操作，需人工审批）",
+      "type": "http",
+      "config": {"method": "POST", "url": "https://api.example.com/refunds", "secret_ref": "secret://crm_api_token"},
+      "input_schema": {
+        "type": "object",
+        "required": ["order_id", "amount"],
+        "properties": {"order_id": {"type": "string"}, "amount": {"type": "number"}, "reason": {"type": "string"}}
+      },
+      "timeout_seconds": 15,
+      "retry": {"max_attempts": 2},
+      "idempotency_key": "{run_id}:create_refund",
+      "consequential": true,
+      "approval_required": true
+    },
+    {
+      "id": "webfetch",
+      "name": "webfetch",
+      "description": "获取公开网页内容",
+      "type": "builtin",
+      "config": {"builtin": "webfetch"},
+      "input_schema": {"type": "object", "required": ["url"], "properties": {"url": {"type": "string"}}},
+      "timeout_seconds": 15,
+      "consequential": false
+    }
+  ],
+  "mcp_servers": [],
+  "retrievers": [
+    {
+      "id": "kb_help_center",
+      "name": "帮助中心知识库",
+      "type": "vector",
+      "config": {"store": "pgvector", "collection": "help_center", "embedding_model": "text-embedding-3-small"},
+      "top_k": 5,
+      "min_score": 0.3,
+      "rerank": true,
+      "global": false
+    }
+  ],
+  "middleware": [
+    {"type": "summarization", "max_tokens_before_summary": 6000, "messages_to_keep": 12},
+    {"type": "tool_error"},
+    {"type": "tool_retry", "max_retries": 2, "on_failure": "continue"},
+    {"type": "model_retry", "max_retries": 2},
+    {"type": "model_fallback", "fallback_model": "gpt-4.1"},
+    {"type": "model_call_limit", "max_calls": 12},
+    {"type": "human_in_the_loop", "interrupt_on": {"create_refund": true}},
+    {"type": "pii", "mode": "mask"}
+  ],
+  "memory": {
+    "checkpointer": {"durability": "async"},
+    "store": {
+      "namespaces": ["agent:{agent_id}", "user:{tenant_id}:{user_id}", "thread:{thread_id}"],
+      "ttl_days": 180
+    },
+    "long_term": [
+      {"name": "customer_profile", "namespace": "user:{tenant_id}:{user_id}", "key": "profile", "read": "load_customer_profile", "write": "store_memory"}
+    ]
+  },
+  "interrupts": {
+    "default_timeout_seconds": 86400,
+    "on_timeout": "handoff"
+  },
+  "guardrails": {
+    "input": [
+      {"type": "moderation", "provider": "platform"},
+      {"type": "prompt_injection", "action": "block"}
+    ],
+    "output": [
+      {"type": "pii", "mode": "mask"},
+      {"type": "forbidden_phrases", "phrases": ["保证收益", "无条件退款"], "action": "rewrite"}
+    ]
+  },
+  "subgraphs": [],
+  "runtime": {
+    "durability": "async",
+    "recursion_limit": 30,
+    "run_timeout_seconds": 120,
+    "max_concurrency": 4,
+    "tags": ["studio", "demo"]
+  },
+  "evaluation": {
+    "dataset_ids": [],
+    "gate": {"enabled": false, "min_pass_rate": 0.9}
+  },
+  "deployment": {
+    "channels": ["widget"],
+    "widget": {"title": "智能客服", "welcome_message": "您好，请问有什么可以帮您？"}
+  },
+  "metadata": {
+    "notes": "示例 Spec：展示 03-架构与核心设计 §5 的字段结构；节点/边/工具/中间件按编译器注册表校验。"
+  }
+}
