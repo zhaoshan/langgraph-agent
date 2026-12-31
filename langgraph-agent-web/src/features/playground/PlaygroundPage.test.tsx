@@ -121,3 +121,32 @@ describe('PlaygroundPage 试跑', () => {
     expect(call[1]).toMatchObject({ input: null })
   })
 })
+
+
+describe('PlaygroundPage Deep Agent 事件', () => {
+  beforeEach(() => {
+    seq = 0
+    streamMock.mockReset()
+  })
+
+  it('AC-P3E-03: 展示 subagent.start/delta/end 与 todo.updated 事件', async () => {
+    setupFetch()
+    streamMock.mockImplementation(async (_path: string, _body: unknown, onEvent: (e: SSEEnvelope) => void) => {
+      onEvent(ev('run_da', 'thr_1', 'run.created', { status: 'pending' }))
+      onEvent(ev('run_da', 'thr_1', 'subagent.start', { parent_node: 'research', subagent: 'web_researcher', ns: 'research:task' }))
+      onEvent(ev('run_da', 'thr_1', 'subagent.delta', { parent_node: 'research', subagent: 'web_researcher', delta: '检索公开资料中…' }))
+      onEvent(ev('run_da', 'thr_1', 'custom', { type: 'todo.updated', todos: [{ id: '1', content: '检索资料', status: 'completed' }, { id: '2', content: '撰写报告', status: 'in_progress' }] }))
+      onEvent(ev('run_da', 'thr_1', 'subagent.end', { parent_node: 'research', subagent: 'web_researcher', status: 'done', output: '已返回来源摘要' }))
+      onEvent(ev('run_da', 'thr_1', 'run.completed', { status: 'success', output: { messages: [{ role: 'assistant', content: 'done' }] } }))
+    })
+    renderPage()
+    await waitFor(() => expect(screen.getByText(/thread=thr_1/)).toBeInTheDocument())
+    fireEvent.change(screen.getByTestId('chat-input'), { target: { value: '启动 deep agent' } })
+    fireEvent.click(screen.getByTestId('chat-send'))
+    await waitFor(() => expect(screen.getByTestId('subagent-list')).toHaveTextContent('web_researcher'))
+    expect(screen.getByTestId('subagent-list')).toHaveTextContent('已返回来源摘要')
+    expect(screen.getByTestId('subagent-list')).toHaveTextContent('ns=research:task')
+    await waitFor(() => expect(screen.getByTestId('todo-list')).toHaveTextContent('撰写报告'))
+    expect(screen.getByTestId('todo-list')).toHaveTextContent('in_progress')
+  })
+})

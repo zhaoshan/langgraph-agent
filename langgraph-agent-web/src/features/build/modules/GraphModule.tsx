@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { AgentSpecDoc, BranchRule, SpecEdge, SpecNode, SupportedModel } from '../../../shared/api/types'
 import { JsonTextarea } from '../../../shared/ui/JsonTextarea'
-import { F, Select, TextInput, inputCls } from '../../../shared/ui/fields'
+import { F, Select, Switch, TextInput, inputCls } from '../../../shared/ui/fields'
 import { GraphCanvas, NODE_KIND_STYLE } from '../graph/GraphCanvas'
 import type { AgentSpecLike, NodeKind } from '../graph/graphModel'
 import { parseFlowEdgeId } from '../graph/graphModel'
@@ -14,10 +14,11 @@ import {
   setEntryNode,
   updateEdgeWhen,
 } from '../graph/graphOps'
+import { getLayout, saveLayout } from '../../agents/api'
 import { listSupportedModels } from '../../platform'
 import type { ModuleProps } from './types'
 
-const NODE_TYPES = ['agent', 'llm', 'router', 'condition', 'human', 'tool', 'template', 'handoff', 'retrieval', 'subgraph', 'end']
+const NODE_TYPES = ['agent', 'llm', 'router', 'condition', 'human', 'tool', 'template', 'handoff', 'retrieval', 'subgraph', 'deep_agent', 'end']
 
 const DEFAULT_HUMAN_RESPONSE_SCHEMA = {
   type: 'object',
@@ -28,7 +29,7 @@ const DEFAULT_HUMAN_RESPONSE_SCHEMA = {
   },
 }
 
-const PROMPT_NODE_TYPES = new Set(['agent', 'llm', 'router'])
+const PROMPT_NODE_TYPES = new Set(['agent', 'llm', 'router', 'deep_agent'])
 
 function ToolMultiSelect({
   value,
@@ -173,7 +174,7 @@ export function EdgeBasicInfo({
   )
 }
 
-export default function GraphModule({ spec, update }: ModuleProps) {
+export default function GraphModule({ spec, update, agentId }: ModuleProps) {
   const nodes = spec.graph?.nodes ?? []
   const edges = spec.graph?.edges ?? []
   const [selectedNodeId, setSelectedNodeId] = useState(nodes[0]?.id ?? '')
@@ -185,6 +186,7 @@ export default function GraphModule({ spec, update }: ModuleProps) {
   const [addEdgeTarget, setAddEdgeTarget] = useState('')
   const [confirmDeleteNode, setConfirmDeleteNode] = useState(false)
   const [modelCatalog, setModelCatalog] = useState<SupportedModel[]>([])
+  const [layoutStatus, setLayoutStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
 
   useEffect(() => {
     let alive = true
@@ -197,6 +199,50 @@ export default function GraphModule({ spec, update }: ModuleProps) {
       })
     return () => { alive = false }
   }, [])
+
+  // 画布布局：加载 graph_layouts 并在节点拖动后按顺序持久化
+  const saveSeqRef = useRef(0)
+  const saveChainRef = useRef<Promise<void>>(Promise.resolve())
+
+  useEffect(() => {
+    if (!agentId) return
+    let alive = true
+    void getLayout(agentId, 'main')
+      .then((res) => {
+        if (!alive) return
+        const raw = (res.layout ?? {}) as Record<string, unknown>
+        const source = raw.positions && typeof raw.positions === 'object' ? (raw.positions as Record<string, unknown>) : raw
+        const loaded: Record<string, { x: number; y: number }> = {}
+        for (const [id, value] of Object.entries(source)) {
+          if (value && typeof value === 'object') {
+            const pos = value as { x?: unknown; y?: unknown }
+            if (typeof pos.x === 'number' && Number.isFinite(pos.x) && typeof pos.y === 'number' && Number.isFinite(pos.y)) {
+              loaded[id] = { x: pos.x, y: pos.y }
+            }
+          }
+        }
+        setPositions(loaded)
+        setLayoutStatus(Object.keys(loaded).length ? 'saved' : 'idle')
+      })
+      .catch(() => {
+        /* 尚无布局或加载失败：使用默认自动布局 */
+      })
+    return () => { alive = false }
+  }, [agentId])
+
+  const persistPositions = (next: Record<string, { x: number; y: number }>) => {
+    if (!agentId) return
+    const seq = ++saveSeqRef.current
+    setLayoutStatus('saving')
+    saveChainRef.current = saveChainRef.current.then(async () => {
+      try {
+        await saveLayout(agentId, 'main', { positions: next })
+        if (seq === saveSeqRef.current) setLayoutStatus('saved')
+      } catch {
+        if (seq === saveSeqRef.current) setLayoutStatus('error')
+      }
+    })
+  }
 
   useEffect(() => {
     if (nodes.length && !nodes.some((n) => n.id === selectedNodeId)) setSelectedNodeId(nodes[0].id)
@@ -370,7 +416,11 @@ export default function GraphModule({ spec, update }: ModuleProps) {
               update((d) => { addNormalEdge(d, source, target) })
               setSelectedEdgeId('')
             }}
-            onNodeDragStop={(id, pos) => setPositions((prev) => ({ ...prev, [id]: pos }))}
+            onNodeDragStop={(id, pos) => {
+              const next = { ...positions, [id]: pos }
+              setPositions(next)
+              persistPositions(next)
+            }}
           />
 
           <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex items-start justify-between gap-2">
@@ -422,6 +472,16 @@ export default function GraphModule({ spec, update }: ModuleProps) {
               ) : null}
             </div>
             <div className="pointer-events-auto flex items-center gap-1.5">
+              {layoutStatus !== 'idle' ? (
+                <span
+                  data-testid="layout-status"
+                  className={`rounded-md bg-[var(--surface)]/95 px-2 py-1 text-[11px] shadow-sm ${
+                    layoutStatus === 'error' ? 'text-rose-600' : layoutStatus === 'saved' ? 'text-emerald-700' : 'text-[var(--muted)]'
+                  }`}
+                >
+                  {layoutStatus === 'saving' ? '布局保存中…' : layoutStatus === 'saved' ? '布局已保存' : '布局保存失败'}
+                </span>
+              ) : null}
               <span className="hidden rounded-md bg-[var(--surface)]/90 px-2 py-1 text-[11px] text-[var(--muted)] shadow-sm md:inline">
                 拖拽连接点创建边 · 点击节点可添加边
               </span>
@@ -659,6 +719,254 @@ export default function GraphModule({ spec, update }: ModuleProps) {
                       </F>
                     </div>
                   </Section>
+
+                  {node.type === 'deep_agent' ? (() => {
+                    const subagents = Array.isArray(node.subagents) ? (node.subagents as Array<Record<string, unknown>>) : []
+                    const permissions = Array.isArray(node.permissions) ? (node.permissions as Array<Record<string, unknown>>) : []
+                    const backendRaw = node.backend
+                    const backendCfg = backendRaw && typeof backendRaw === 'object' ? (backendRaw as Record<string, unknown>) : {}
+                    const backendType = typeof backendRaw === 'string' ? backendRaw : String(backendCfg.type || 'state')
+                    const planningRaw = node.planning
+                    const planningEnabled = planningRaw === false ? false : (planningRaw && typeof planningRaw === 'object' ? (planningRaw as Record<string, unknown>).enabled !== false : true)
+                    const rubric = node.rubric && typeof node.rubric === 'object' ? (node.rubric as Record<string, unknown>) : null
+                    const rubricCriteriaRaw = rubric?.criteria
+                    const rubricCriteria = Array.isArray(rubricCriteriaRaw) ? (rubricCriteriaRaw as unknown[]).map(String) : []
+                    const skillsText = Array.isArray(node.skills) ? (node.skills as unknown[]).map(String).join(', ') : ''
+                    const memoryText = Array.isArray(node.memory)
+                      ? (node.memory as unknown[]).map((m) => (typeof m === 'string' ? m : String((m as Record<string, unknown>)?.path || ''))).filter(Boolean).join(', ')
+                      : ''
+                    const updateSubagents = (mut: (list: Array<Record<string, unknown>>) => Array<Record<string, unknown>>) => {
+                      updateNode({ subagents: mut(structuredClone(subagents)) })
+                    }
+                    const updatePermission = (idx: number, patch: Record<string, unknown>) => {
+                      updateNode({ permissions: permissions.map((perm, i) => (i === idx ? { ...perm, ...patch } : perm)) })
+                    }
+                    return (
+                      <Section title="Deep Agent 配置" testId="deep-agent-config">
+                        <div className="grid grid-cols-2 gap-3">
+                          <F label="文件系统后端（backend）" hint="默认 state（无宿主 FS/shell）">
+                            <Select
+                              testId="deep-backend-type"
+                              value={backendType}
+                              onChange={(v) => updateNode({
+                                backend: v === 'filesystem'
+                                  ? { type: 'filesystem', root_dir: String(backendCfg.root_dir ?? '') }
+                                  : v,
+                              })}
+                              options={[
+                                { value: 'state', label: 'state（thread 级，默认安全）' },
+                                { value: 'store', label: 'store（LangGraph Store）' },
+                                { value: 'filesystem', label: 'filesystem（受限 root_dir）' },
+                                { value: 'composite', label: 'composite' },
+                              ]}
+                            />
+                          </F>
+                          <div className="flex flex-col justify-end gap-2 pb-1">
+                            <Switch checked={planningEnabled} onChange={(v) => updateNode({ planning: { enabled: v } })} label="启用任务规划（planning/todo）" />
+                          </div>
+                        </div>
+                        {backendType === 'filesystem' ? (
+                          <F label="root_dir 白名单" hint="必须显式配置，禁止根目录或 ..">
+                            <TextInput
+                              testId="deep-backend-root-dir"
+                              mono
+                              value={String(backendCfg.root_dir ?? '')}
+                              placeholder="如 /workspace/project"
+                              onChange={(v) => updateNode({ backend: { type: 'filesystem', root_dir: v } })}
+                            />
+                          </F>
+                        ) : null}
+
+                        <div className="flex flex-col gap-2 border-t border-[var(--line)] pt-3">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[12px] font-semibold text-[var(--ink)]">子 Agent（subagents）</span>
+                            <button
+                              type="button"
+                              data-testid="deep-add-subagent"
+                              className="rounded-md bg-[var(--primary)] px-2 py-1 text-[12px] font-medium text-white"
+                              onClick={() => updateSubagents((list) => [...list, { name: `subagent_${list.length + 1}`, description: '', prompt: '', tools: [] }])}
+                            >
+                              添加子 Agent
+                            </button>
+                          </div>
+                          {subagents.map((sub, idx) => {
+                            const subTools = Array.isArray(sub.tools) ? (sub.tools as unknown[]).map(String) : []
+                            return (
+                              <div key={idx} className="flex flex-col gap-2 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-2" data-testid={`deep-subagent-${idx}`}>
+                                <div className="flex items-center justify-between text-[11px] text-[var(--muted)]">
+                                  <span>子 Agent #{idx + 1}</span>
+                                  <button type="button" className="text-[12px] text-rose-600" onClick={() => updateSubagents((list) => list.filter((_, i) => i !== idx))}>删除</button>
+                                </div>
+                                <div className="grid grid-cols-2 gap-2">
+                                  <F label="名称（name）">
+                                    <TextInput value={String(sub.name ?? '')} onChange={(v) => updateSubagents((list) => list.map((x, i) => (i === idx ? { ...x, name: v } : x)))} />
+                                  </F>
+                                  <F label="模型">
+                                    <Select
+                                      value={String(sub.model ?? '')}
+                                      onChange={(v) => updateSubagents((list) => list.map((x, i) => (i === idx ? { ...x, model: v } : x)))}
+                                      options={[{ value: '', label: '继承父节点' }, ...Object.keys(spec.models ?? {}).map((m) => ({ value: m, label: m }))]}
+                                    />
+                                  </F>
+                                </div>
+                                <F label="描述（description）" hint="主 Agent 据此决定何时委托">
+                                  <TextInput value={String(sub.description ?? '')} onChange={(v) => updateSubagents((list) => list.map((x, i) => (i === idx ? { ...x, description: v } : x)))} />
+                                </F>
+                                <F label="提示词">
+                                  <Select
+                                    value={String(sub.prompt ?? '')}
+                                    onChange={(v) => updateSubagents((list) => list.map((x, i) => (i === idx ? { ...x, prompt: v } : x)))}
+                                    options={[{ value: '', label: '（无）' }, ...Object.keys(spec.prompts ?? {}).map((p) => ({ value: p, label: p }))]}
+                                  />
+                                </F>
+                                <F label="工具">
+                                  <ToolMultiSelect
+                                    value={subTools}
+                                    options={(spec.tools ?? []).map((t) => ({ id: t.id, type: t.type }))}
+                                    onChange={(next) => updateSubagents((list) => list.map((x, i) => (i === idx ? { ...x, tools: next } : x)))}
+                                  />
+                                </F>
+                              </div>
+                            )
+                          })}
+                          {!subagents.length ? <div className="text-[12px] text-[var(--muted)]">暂无子 Agent</div> : null}
+                        </div>
+
+                        <div className="flex flex-col gap-2 border-t border-[var(--line)] pt-3">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[12px] font-semibold text-[var(--ink)]">权限规则（permissions，first-match-wins）</span>
+                            <button
+                              type="button"
+                              data-testid="deep-add-permission"
+                              className="rounded-md bg-[var(--primary)] px-2 py-1 text-[12px] font-medium text-white"
+                              onClick={() => updateNode({ permissions: [...permissions, { operations: ['read'], paths: ['/workspace/**'], mode: 'allow' }] })}
+                            >
+                              添加规则
+                            </button>
+                          </div>
+                          {permissions.map((perm, idx) => {
+                            const ops = Array.isArray(perm.operations) ? (perm.operations as unknown[]).map(String) : []
+                            const paths = Array.isArray(perm.paths) ? (perm.paths as unknown[]).map(String) : []
+                            return (
+                              <div key={idx} className="flex flex-col gap-2 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-2" data-testid={`deep-permission-${idx}`}>
+                                <div className="flex items-center gap-3 text-[12px]">
+                                  <label className="flex items-center gap-1">
+                                    <input
+                                      type="checkbox"
+                                      checked={ops.includes('read')}
+                                      onChange={(e) => {
+                                        const next = e.target.checked ? [...new Set([...ops, 'read'])] : ops.filter((o) => o !== 'read')
+                                        updatePermission(idx, { operations: next })
+                                      }}
+                                    />
+                                    读
+                                  </label>
+                                  <label className="flex items-center gap-1">
+                                    <input
+                                      type="checkbox"
+                                      checked={ops.includes('write')}
+                                      onChange={(e) => {
+                                        const next = e.target.checked ? [...new Set([...ops, 'write'])] : ops.filter((o) => o !== 'write')
+                                        updatePermission(idx, { operations: next })
+                                      }}
+                                    />
+                                    写
+                                  </label>
+                                  <span className="ml-auto" />
+                                  <button type="button" className="text-[12px] text-rose-600" onClick={() => updateNode({ permissions: permissions.filter((_, i) => i !== idx) })}>删除</button>
+                                </div>
+                                <div className="grid grid-cols-[1fr_120px] gap-2">
+                                  <TextInput
+                                    mono
+                                    placeholder="/workspace/**, /secrets/**"
+                                    value={paths.join(', ')}
+                                    onChange={(v) => updatePermission(idx, { paths: v.split(',').map((s) => s.trim()).filter(Boolean) })}
+                                  />
+                                  <Select
+                                    value={String(perm.mode ?? 'allow')}
+                                    onChange={(v) => updatePermission(idx, { mode: v })}
+                                    options={[
+                                      { value: 'allow', label: 'allow' },
+                                      { value: 'deny', label: 'deny' },
+                                      { value: 'interrupt', label: 'interrupt' },
+                                    ]}
+                                  />
+                                </div>
+                              </div>
+                            )
+                          })}
+                          {!permissions.length ? <div className="text-[12px] text-[var(--muted)]">暂无权限规则（默认 allow）</div> : null}
+                        </div>
+
+                        <div className="flex flex-col gap-2 border-t border-[var(--line)] pt-3">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[12px] font-semibold text-[var(--ink)]">Rubric 自评</span>
+                            {rubric ? (
+                              <button type="button" className="text-[12px] text-rose-600" onClick={() => updateNode({ rubric: null })}>移除 Rubric</button>
+                            ) : (
+                              <button
+                                type="button"
+                                data-testid="deep-add-rubric"
+                                className="rounded-md bg-[var(--primary)] px-2 py-1 text-[12px] font-medium text-white"
+                                onClick={() => updateNode({ rubric: { criteria: ['回答清晰'], max_iterations: 2 } })}
+                              >
+                                启用 Rubric
+                              </button>
+                            )}
+                          </div>
+                          {rubric ? (
+                            <>
+                              <F label="评审标准（每行一条）">
+                                <TextInput
+                                  rows={3}
+                                  value={rubricCriteria.join('\n')}
+                                  onChange={(v) => updateNode({ rubric: { ...rubric, criteria: v.split('\n').map((s) => s.trim()).filter(Boolean) } })}
+                                />
+                              </F>
+                              <div className="grid grid-cols-2 gap-2">
+                                <F label="最大迭代次数" hint="max_iterations">
+                                  <TextInput
+                                    type="number"
+                                    value={String(rubric.max_iterations ?? 2)}
+                                    onChange={(v) => updateNode({ rubric: { ...rubric, max_iterations: v === '' ? 0 : Number(v) } })}
+                                  />
+                                </F>
+                                <F label="评审模型">
+                                  <Select
+                                    value={String(rubric.judge_model ?? '')}
+                                    onChange={(v) => updateNode({ rubric: { ...rubric, judge_model: v } })}
+                                    options={[{ value: '', label: '继承父节点模型' }, ...Object.keys(spec.models ?? {}).map((m) => ({ value: m, label: m }))]}
+                                  />
+                                </F>
+                              </div>
+                            </>
+                          ) : null}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 border-t border-[var(--line)] pt-3">
+                          <F label="技能（skills，逗号分隔）">
+                            <TextInput
+                              mono
+                              value={skillsText}
+                              placeholder="skl_research_writer"
+                              onChange={(v) => updateNode({ skills: v.split(',').map((s) => s.trim()).filter(Boolean) })}
+                            />
+                          </F>
+                          <F label="记忆文件（memory，逗号分隔）">
+                            <TextInput
+                              mono
+                              value={memoryText}
+                              placeholder="/workspace/AGENTS.md"
+                              onChange={(v) => updateNode({ memory: v.split(',').map((s) => s.trim()).filter(Boolean) })}
+                            />
+                          </F>
+                        </div>
+                        <F label="interrupt_on" hint="工具名 → true/false/InterruptOnConfig（JSON）">
+                          <JsonTextarea value={node.interrupt_on ?? {}} onChange={(v) => updateNode({ interrupt_on: (v as Record<string, unknown>) ?? {} })} rows={3} />
+                        </F>
+                      </Section>
+                    )
+                  })() : null}
 
                   {node.type === 'router' ? (
                     <Section title="路由规则（Router）" testId="router-rules-editor">

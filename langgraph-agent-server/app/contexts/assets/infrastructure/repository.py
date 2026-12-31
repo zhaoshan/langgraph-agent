@@ -54,11 +54,14 @@ CREATE TABLE IF NOT EXISTS knowledge_chunks (
   collection_id TEXT NOT NULL REFERENCES knowledge_collections(collection_id) ON DELETE CASCADE,
   chunk_index INTEGER NOT NULL DEFAULT 0,
   content TEXT NOT NULL,
-  embedding vector(64) NOT NULL,
+  embedding vector NOT NULL,
+  embedding_dims INTEGER NOT NULL DEFAULT 64,
   metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS knowledge_chunks_col_idx ON knowledge_chunks(collection_id);
+ALTER TABLE knowledge_chunks ALTER COLUMN embedding TYPE vector USING embedding::vector;
+ALTER TABLE knowledge_chunks ADD COLUMN IF NOT EXISTS embedding_dims INTEGER NOT NULL DEFAULT 64;
 CREATE TABLE IF NOT EXISTS mcp_servers (
   server_id TEXT PRIMARY KEY,
   name TEXT NOT NULL DEFAULT '',
@@ -312,8 +315,8 @@ class AssetsRepository:
                 for chunk in chunks:
                     await conn.execute(
                         """
-                        INSERT INTO knowledge_chunks(chunk_id, document_id, collection_id, chunk_index, content, embedding, metadata)
-                        VALUES (%s, %s, %s, %s, %s, %s::vector, %s)
+                        INSERT INTO knowledge_chunks(chunk_id, document_id, collection_id, chunk_index, content, embedding, embedding_dims, metadata)
+                        VALUES (%s, %s, %s, %s, %s, %s::vector, %s, %s)
                         """,
                         (
                             chunk["chunk_id"],
@@ -322,6 +325,7 @@ class AssetsRepository:
                             chunk["chunk_index"],
                             chunk["content"],
                             chunk["embedding"],
+                            int(chunk.get("embedding_dims") or 64),
                             Jsonb(chunk.get("metadata") or {}),
                         ),
                     )
@@ -348,7 +352,7 @@ class AssetsRepository:
         return row is not None
 
     async def search_knowledge_chunks(
-        self, *, collection_id: str, query_vector: str, top_k: int, min_score: float
+        self, *, collection_id: str, query_vector: str, embedding_dims: int, top_k: int, min_score: float
     ) -> list[dict[str, Any]]:
         rows = await self._db.fetch_all(
             """
@@ -357,11 +361,12 @@ class AssetsRepository:
                    1 - (c.embedding <=> %s::vector) AS score
               FROM knowledge_chunks c
               JOIN knowledge_documents d ON d.document_id = c.document_id
-             WHERE c.collection_id = %s AND 1 - (c.embedding <=> %s::vector) >= %s
+             WHERE c.collection_id = %s AND c.embedding_dims = %s
+               AND 1 - (c.embedding <=> %s::vector) >= %s
              ORDER BY c.embedding <=> %s::vector
              LIMIT %s
             """,
-            (query_vector, collection_id, query_vector, min_score, query_vector, top_k),
+            (query_vector, collection_id, embedding_dims, query_vector, min_score, query_vector, top_k),
         )
         return [
             {

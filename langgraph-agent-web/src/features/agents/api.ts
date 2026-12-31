@@ -32,3 +32,14 @@ export const deleteVersion = (agentId: string, version: string) =>
   apiDelete<{ deleted: boolean }>(`/agents/${agentId}/versions/${encodeURIComponent(version)}`)
 export const diffAgent = (agentId: string, from = 'published', to = 'draft') =>
   apiGet<DiffResult>(`/agents/${agentId}/diff?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`)
+
+export interface LayoutResponse {
+  layout: Record<string, unknown>
+  updated_at?: string | null
+}
+
+export const getLayout = (agentId: string, graphId = 'main') =>
+  apiGet<LayoutResponse>(`/agents/${agentId}/layout/${encodeURIComponent(graphId)}`)
+
+export const saveLayout = (agentId: string, graphId: string, layout: Record<string, unknown>) =>
+  apiPut<LayoutResponse>(`/agents/${agentId}/layout/${encodeURIComponent(graphId)}`, { layout })

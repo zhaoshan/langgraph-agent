@@ -308,7 +308,7 @@ export default function BuildPage() {
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {module === 'basics' ? <BasicsModule spec={store.spec} update={store.update} /> : null}
             {module === 'prompts' ? <PromptsModule spec={store.spec} update={store.update} /> : null}
-            {module === 'graph' ? <GraphModule spec={store.spec} update={store.update} /> : null}
+            {module === 'graph' ? <GraphModule spec={store.spec} update={store.update} agentId={agentId} /> : null}
             {module === 'state' ? <StateModule spec={store.spec} update={store.update} /> : null}
             {module === 'tools' ? <ToolsModule spec={store.spec} update={store.update} /> : null}
             {module === 'runtime' ? <RuntimeModule spec={store.spec} update={store.update} /> : null}

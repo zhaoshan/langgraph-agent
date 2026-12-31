@@ -1,0 +1,109 @@
+"""Assets infrastructure：Embedding 提供方（OpenAI 兼容 /embeddings 或确定性哈希降级）。"""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+import httpx
+
+from app.contexts.assets.domain.knowledge import embed_text
+from app.shared.logging import log_warning
+
+
+def _resolve_secret_ref(ref: str, api_key: str = "") -> str:
+    if api_key.strip():
+        return api_key.strip()
+    raw = (ref or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith("env:"):
+        name = raw[4:]
+    elif raw.startswith("secret://env/"):
+        name = raw[len("secret://env/") :]
+    elif raw.startswith("secret://"):
+        name = raw[len("secret://") :]
+    else:
+        return ""
+    return os.environ.get(name, "")
+
+
+class HashEmbeddingProvider:
+    """离线/测试：确定性哈希向量（与服务端/runtime 算法一致）。"""
+
+    def __init__(self, *, dims: int = 64) -> None:
+        self.dims = dims
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        return [embed_text(t, self.dims) for t in texts]
+
+
+class OpenAICompatibleEmbeddingProvider:
+    """OpenAI 兼容 /embeddings（如 OpenRouter nvidia/nemotron-3.5-embed-1b）。"""
+
+    def __init__(
+        self,
+        *,
+        model: str,
+        base_url: str,
+        api_key: str,
+        dims: int = 2048,
+        timeout_seconds: float = 20.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self.model = model
+        self.base_url = base_url.rstrip("/")
+        self._api_key = api_key
+        self.dims = dims
+        self._timeout = timeout_seconds
+        self._transport = transport
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        out: list[list[float]] = []
+        try:
+            async with httpx.AsyncClient(
+                timeout=self._timeout, trust_env=False, transport=self._transport
+            ) as client:
+                for start in range(0, len(texts), 20):
+                    batch = texts[start : start + 20]
+                    resp = await client.post(
+                        f"{self.base_url}/embeddings",
+                        headers={"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"},
+                        json={"model": self.model, "input": batch},
+                    )
+                    resp.raise_for_status()
+                    payload: dict[str, Any] = resp.json()
+                    data = sorted(payload.get("data") or [], key=lambda x: int(x.get("index", 0)))
+                    if len(data) != len(batch):
+                        raise ValueError(f"embedding 返回条数不匹配: {len(data)} != {len(batch)}")
+                    for item in data:
+                        vec = [float(v) for v in (item.get("embedding") or [])]
+                        if len(vec) != self.dims:
+                            raise ValueError(f"embedding 维度不匹配: {len(vec)} != {self.dims}")
+                        out.append(vec)
+            return out
+        except Exception as exc:  # noqa: BLE001 - 降级为哈希向量；记录告警不泄露密钥
+            log_warning("embedding", "remote embedding failed; fallback to hash", model=self.model, error=type(exc).__name__)
+            return [embed_text(t, self.dims) for t in texts]
+
+
+def build_embedding_provider(settings: Any) -> Any:
+    if getattr(settings, "fake_embeddings", False):
+        return HashEmbeddingProvider(dims=int(getattr(settings, "embedding_dims", 64) or 64))
+    model = str(getattr(settings, "embedding_model", "") or "").strip()
+    base_url = str(getattr(settings, "embedding_base_url", "") or "").strip()
+    api_key = _resolve_secret_ref(
+        str(getattr(settings, "embedding_secret_ref", "") or ""),
+        str(getattr(settings, "embedding_api_key", "") or ""),
+    )
+    if not model or not base_url or not api_key:
+        return HashEmbeddingProvider(dims=int(getattr(settings, "embedding_dims", 64) or 64))
+    return OpenAICompatibleEmbeddingProvider(
+        model=model,
+        base_url=base_url,
+        api_key=api_key,
+        dims=int(getattr(settings, "embedding_dims", 2048) or 2048),
+        timeout_seconds=float(getattr(settings, "embedding_timeout_seconds", 20.0) or 20.0),
+    )

@@ -19,6 +19,7 @@ from app.contexts.execution.infrastructure.persistence.memory_repo import InMemo
 from app.contexts.observability.infrastructure.tracer import LangfuseTracer, RecordingTracer
 from app.contexts.tools.application.service import ToolExecutionService
 from app.contexts.tools.infrastructure.builtin_tools import BuiltinToolBackend
+from app.contexts.tools.infrastructure.embeddings import build_embedding_provider
 from app.contexts.tools.infrastructure.http_tool import HttpToolBackend
 from app.contexts.tools.infrastructure.mcp_tool import McpToolBackend
 from app.contexts.tools.infrastructure.pg_retriever import PgVectorRetriever
@@ -74,7 +75,8 @@ async def startup(app: Any) -> None:
     tool_runner = ToolExecutionService(
         backends={"builtin": builtin_tool_backend, "http": http_tool_backend, "mcp": mcp_tool_backend}
     )
-    retriever_port = PgVectorRetriever(settings.database_url)
+    embedding_provider = build_embedding_provider(settings)
+    retriever_port = PgVectorRetriever(settings.database_url, embedding=embedding_provider)
     use_case = CompileAgentSpecUseCase(LangGraphSpecCompiler(), max_cache=settings.compile_cache_size)
     compiler_facade = AgentSpecCompilerFacade(use_case)
     registry = GraphRegistry(

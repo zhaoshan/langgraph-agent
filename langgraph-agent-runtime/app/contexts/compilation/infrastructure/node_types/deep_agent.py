@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 from typing import Any, cast
 
 from app.contexts.compilation.domain.spec import NodeDef
@@ -137,6 +138,12 @@ def compile_deep_agent(ctx: Any, node: NodeDef) -> tuple[Any, dict[str, Any]]:
     async def fn(state: dict[str, Any]) -> dict[str, Any]:
         prev = list(state.get("messages", []) or [])
         result = await agent.ainvoke({"messages": prev})
+        todos = result.get("todos")
+        if isinstance(todos, list) and todos:
+            with suppress(Exception):
+                from langgraph.config import get_stream_writer
+
+                get_stream_writer()({"type": "todo.updated", "todos": todos})
         msgs = result.get("messages", [])
         new_msgs = msgs[len(prev) :]
         return {"messages": new_msgs} if new_msgs else {}

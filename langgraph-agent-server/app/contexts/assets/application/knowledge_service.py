@@ -9,7 +9,6 @@ from app.contexts.assets.domain.knowledge import (
     KnowledgeCollection,
     KnowledgeNotFoundError,
     chunk_text,
-    embed_text,
     tokenize,
     vector_literal,
 )
@@ -17,8 +16,20 @@ from app.shared.ids import new_id
 
 
 class KnowledgeService:
-    def __init__(self, *, repo: Any) -> None:
+    def __init__(self, *, repo: Any, embedding: Any = None) -> None:
         self._repo = repo
+        self._embedding = embedding
+
+    def _embedding_dims(self) -> int:
+        return int(getattr(self._embedding, "dims", 64) or 64) if self._embedding is not None else 64
+
+    async def _embed(self, texts: list[str]) -> list[list[float]]:
+        if self._embedding is not None:
+            return await self._embedding.embed(texts)
+        from app.contexts.assets.domain.knowledge import embed_text
+
+        dims = self._embedding_dims()
+        return [embed_text(t, dims) for t in texts]
 
     async def list_collections(self) -> list[dict[str, Any]]:
         return await self._repo.list_knowledge_collections()
@@ -57,8 +68,11 @@ class KnowledgeService:
         if not chunks:
             raise InvalidKnowledgeError("document content 不能为空")
         document_id = new_id("kdoc")
+        dims = self._embedding_dims()
+        vectors = await self._embed(chunks)
         chunk_rows: list[dict[str, Any]] = []
         for idx, chunk in enumerate(chunks):
+            vec = vectors[idx] if idx < len(vectors) else []
             chunk_rows.append(
                 {
                     "chunk_id": new_id("kchk"),
@@ -66,7 +80,8 @@ class KnowledgeService:
                     "collection_id": collection_id,
                     "chunk_index": idx,
                     "content": chunk,
-                    "embedding": vector_literal(embed_text(chunk)),
+                    "embedding": vector_literal(vec),
+                    "embedding_dims": len(vec) or dims,
                     "metadata": metadata or {},
                 }
             )
@@ -94,9 +109,13 @@ class KnowledgeService:
         q = (query or "").strip()
         if not q:
             return []
+        dims = self._embedding_dims()
+        q_vecs = await self._embed([q])
+        q_vec = q_vecs[0] if q_vecs else []
         rows = await self._repo.search_knowledge_chunks(
             collection_id=collection_id,
-            query_vector=vector_literal(embed_text(q)),
+            query_vector=vector_literal(q_vec),
+            embedding_dims=len(q_vec) or dims,
             top_k=max(1, min(int(top_k), 50)),
             min_score=float(min_score),
         )

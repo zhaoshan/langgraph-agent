@@ -14,9 +14,19 @@ from app.shared.logging import log_warning
 
 
 class PgVectorRetriever:
-    def __init__(self, database_url: str, *, timeout_seconds: float = 10.0) -> None:
+    def __init__(self, database_url: str, *, timeout_seconds: float = 10.0, embedding: Any = None) -> None:
         self._dsn = database_url
         self._timeout = timeout_seconds
+        self._embedding = embedding
+
+    def _dims(self) -> int:
+        return int(getattr(self._embedding, "dims", 64) or 64) if self._embedding is not None else 64
+
+    async def _embed_query(self, query: str) -> list[float]:
+        if self._embedding is not None:
+            vecs = await self._embedding.embed([query])
+            return vecs[0] if vecs else []
+        return embed_text(query)
 
     async def search(self, retriever: Any, query: str, *, fusion: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         config = getattr(retriever, "config", None) or {}
@@ -41,20 +51,23 @@ class PgVectorRetriever:
         return raw[:top_k]
 
     async def _query(self, collection: str, query: str, top_k: int, min_score: float) -> list[dict[str, Any]]:
-        q_vec = vector_literal(embed_text(query))
+        raw_vec = await self._embed_query(query)
+        q_vec = vector_literal(raw_vec)
+        dims = len(raw_vec) or self._dims()
         sql = """
             SELECT c.chunk_id, c.document_id, c.collection_id, c.content,
                    d.title AS document_title,
                    1 - (c.embedding <=> %s::vector) AS score
               FROM knowledge_chunks c
               JOIN knowledge_documents d ON d.document_id = c.document_id
-             WHERE c.collection_id = %s AND 1 - (c.embedding <=> %s::vector) >= %s
+             WHERE c.collection_id = %s AND c.embedding_dims = %s
+               AND 1 - (c.embedding <=> %s::vector) >= %s
              ORDER BY c.embedding <=> %s::vector
              LIMIT %s
         """
         async with await psycopg.AsyncConnection.connect(self._dsn, autocommit=True) as conn:
             async with conn.cursor(row_factory=dict_row) as cur:
-                await cur.execute(sql, (q_vec, collection, q_vec, min_score, q_vec, top_k))
+                await cur.execute(sql, (q_vec, collection, dims, q_vec, min_score, q_vec, top_k))
                 rows = await cur.fetchall()
         return [
             {

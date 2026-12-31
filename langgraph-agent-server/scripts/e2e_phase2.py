@@ -75,6 +75,8 @@ def collect_sse(client: httpx.Client, method: str, base: str, path: str, body: d
 def main() -> int:
     env = os.environ.copy()
     env["FAKE_MODELS"] = "true"
+    env["LANGFUSE_PUBLIC_KEY"] = ""  # nosec B105 - 显式禁用 Langfuse（离线 e2e）
+    env["LANGFUSE_SECRET_KEY"] = ""  # nosec B105 - 显式禁用 Langfuse（离线 e2e）
     env["INTERNAL_TOKEN"] = TOKEN
     runtime_env = {**env, "RUNTIME_PORT": str(RUNTIME_PORT), "RUNTIME_HOST": "127.0.0.1"}
     server_env = {

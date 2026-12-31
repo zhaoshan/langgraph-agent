@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
@@ -15,6 +16,7 @@ from app.contexts.compilation.infrastructure.model_factory import FakeModelFacto
 from app.contexts.tools.application.service import ToolExecutionService
 from app.contexts.tools.domain.fusion import fuse_evidence
 from app.contexts.tools.infrastructure.builtin_tools import BuiltinToolBackend
+from app.contexts.tools.infrastructure.embeddings import HashEmbeddingProvider, OpenAICompatibleEmbeddingProvider
 from app.contexts.tools.infrastructure.http_tool import HttpToolBackend
 from app.contexts.tools.infrastructure.pg_retriever import PgVectorRetriever
 from app.contexts.tools.infrastructure.secret_resolver import EnvSecretResolver
@@ -75,7 +77,8 @@ async def test_pg_retriever_query_and_degrade__AC_P3B_02(monkeypatch: pytest.Mon
     assert docs[0]["source"] == "指南"
     assert docs[0]["score"] == 0.82
     assert captured["params"][1] == "help_center"
-    assert captured["params"][2].startswith("[")  # query vector literal
+    assert captured["params"][2] == 64
+    assert captured["params"][3].startswith("[")  # query vector literal
 
     # 数据库失败 -> 降级 []，不抛异常
     async def failing_connect(*args: Any, **kwargs: Any) -> Any:
@@ -177,3 +180,36 @@ async def test_memory_tools__AC_P3B_04() -> None:
     # 无 store 时返回结构化未实现/不可用错误
     no_store = await _service().invoke(search_tool, {"namespace": "user:u1", "query": "x"}, state={})
     assert no_store["ok"] is False and no_store["error_code"] == "TOOL_NOT_IMPLEMENTED"
+
+
+async def test_embedding_provider_and_fallback__AC_P3E_04(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["auth"] = request.headers.get("authorization")
+        seen["body"] = request.content.decode()
+        return httpx.Response(200, json={"data": [{"index": 0, "embedding": [0.5, 0.5]}]})
+
+    provider = OpenAICompatibleEmbeddingProvider(
+        model="nvidia/nemotron-3.5-embed-1b",
+        base_url="https://openrouter.ai/api/v1",
+        api_key="k",
+        dims=2,
+        transport=httpx.MockTransport(handler),
+    )
+    assert provider.dims == 2
+    vecs = await provider.embed(["提前结清"])
+    assert seen["url"].endswith("/embeddings")
+    assert seen["auth"] == "Bearer k"
+    assert vecs == [[0.5, 0.5]]
+
+    def failing(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="error")
+
+    fb = OpenAICompatibleEmbeddingProvider(model="m", base_url="https://x/v1", api_key="k", dims=4, transport=httpx.MockTransport(failing))
+    out = await fb.embed(["fallback text"])
+    assert len(out) == 1 and len(out[0]) == 4
+
+    h = HashEmbeddingProvider(dims=6)
+    assert len((await h.embed(["x"]))[0]) == 6

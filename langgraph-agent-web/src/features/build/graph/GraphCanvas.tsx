@@ -35,6 +35,7 @@ export const NODE_KIND_STYLE: Record<NodeKind, NodeKindStyle> = {
   template: { border: '#a8a29e', bg: '#fafaf9', color: '#57534e', label: '模板' },
   retrieval: { border: '#34d399', bg: '#ecfdf5', color: '#047857', label: '检索' },
   subgraph: { border: '#e879f9', bg: '#fdf4ff', color: '#a21caf', label: '子图' },
+  deep_agent: { border: '#0ea5e9', bg: '#f0f9ff', color: '#0369a1', label: 'Deep Agent' },
 }
 
 export interface GraphCanvasProps {

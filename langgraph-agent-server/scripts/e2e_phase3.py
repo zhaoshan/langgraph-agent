@@ -115,6 +115,10 @@ def _agent_spec(agent_id: str, nodes: list[dict], edges: list[dict], *, tools: l
 def main() -> int:
     env = os.environ.copy()
     env["FAKE_MODELS"] = "true"
+    env["LANGFUSE_PUBLIC_KEY"] = ""  # nosec B105 - 显式禁用 Langfuse（离线 e2e）
+    env["LANGFUSE_SECRET_KEY"] = ""  # nosec B105 - 显式禁用 Langfuse（离线 e2e）
+    env["FAKE_EMBEDDINGS"] = "true"
+    env["EMBEDDING_DIMS"] = "64"
     env["INTERNAL_TOKEN"] = TOKEN
     runtime_env = {**env, "RUNTIME_PORT": str(RUNTIME_PORT), "RUNTIME_HOST": "127.0.0.1"}
     server_env = {**env, "SERVER_PORT": str(SERVER_PORT), "SERVER_HOST": "127.0.0.1", "RUNTIME_BASE_URL": RUNTIME_BASE}
@@ -228,6 +232,9 @@ def main() -> int:
         tr = vals.get("tool_results") or []
         check(any(x["tool_id"] == "store_memory" and x["result"]["ok"] for x in tr), "store_memory ok")
         check(any(x["tool_id"] == "memory_search" and x["result"]["ok"] and x["result"]["data"]["items"] for x in tr), "memory_search finds stored item")
+        mem_items = client.get(f"{SERVER_BASE}/api/v1/memory/items", params={"namespace": "e2e:mem"}).json().get("items") or []
+        check(any(item.get("key") == "k1" for item in mem_items), "BFF memory browser API returns stored item")
+        client.delete(f"{SERVER_BASE}/api/v1/memory/items", params={"namespace": "e2e:mem", "key": "k1"})
 
         # ---------------- 3C mcp/skills registry
         print("4) MCP/技能注册表 CRUD（3C）")

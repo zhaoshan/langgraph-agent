@@ -158,3 +158,24 @@ async def fork_thread(thread_id: str, body: ForkRequest, request: Request, _: Au
     return await _svc(request).fork_thread(
         thread_id, {"checkpoint_id": body.checkpoint_id, "update": body.update, "as_node": body.as_node}
     )
+
+
+@router.get("/memory/items")
+async def memory_items(
+    request: Request,
+    namespace: str = Query(..., min_length=1),
+    query: str = Query(default=""),
+    limit: int = Query(default=20, ge=1, le=100),
+    _: AuthContext = Depends(require("tool:read")),
+) -> dict[str, Any]:
+    return await _svc(request).memory_items(namespace=namespace, query=query, limit=limit)
+
+
+@router.delete("/memory/items")
+async def memory_delete(
+    request: Request,
+    namespace: str = Query(..., min_length=1),
+    key: str = Query(..., min_length=1),
+    _: AuthContext = Depends(require("tool:manage")),
+) -> dict[str, Any]:
+    return await _svc(request).memory_delete(namespace=namespace, key=key)

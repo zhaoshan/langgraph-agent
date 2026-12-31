@@ -222,6 +222,12 @@ class ExecutionService:
         return await self._runtime.cancel_run(run_id)
 
     # ------------------------------------------------------------ state / history / fork
+    async def memory_items(self, namespace: str, query: str = "", limit: int = 20) -> dict[str, Any]:
+        return await self._runtime.store_items(namespace=namespace, query=query, limit=limit)
+
+    async def memory_delete(self, namespace: str, key: str) -> dict[str, Any]:
+        return await self._runtime.store_delete(namespace=namespace, key=key)
+
     async def get_state(self, thread_id: str) -> dict[str, Any]:
         await self._session_entity(thread_id)
         return await self._runtime.get_state(thread_id)

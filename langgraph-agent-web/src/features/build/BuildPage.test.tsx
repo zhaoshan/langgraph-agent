@@ -352,3 +352,68 @@ describe('GraphModule 节点模型与系统目录联动', () => {
     })
   })
 })
+
+
+describe('GraphModule Deep Agent 属性面板（AC-P3E-01）', () => {
+  beforeEach(() => {
+    useBuildStore.getState().reset()
+  })
+
+  it('AC-P3E-01: 支持 deep_agent 节点类型并编辑 backend/subagents/permissions/rubric', async () => {
+    const specDeep: AgentSpecDoc = {
+      ...structuredClone(baseSpec),
+      prompts: { ...(baseSpec.prompts ?? {}), p_system: { name: '系统', template: '你是研究助手' } },
+      graph: {
+        entry: 'start_node',
+        nodes: [
+          ...(baseSpec.graph?.nodes ?? []),
+          { id: 'deep_research', type: 'deep_agent', title: '深度研究', model: 'default', prompt: 'p_system' },
+        ],
+        edges: [...(baseSpec.graph?.edges ?? []), { from: 'intent_router', to: 'deep_research' }],
+      },
+    }
+    installFetch([
+      { method: 'GET', match: `/agents/${AGENT_ID}/spec`, handler: () => ({ body: { agent_id: AGENT_ID, version: 'draft', status: 'draft', spec: structuredClone(specDeep), spec_hash: 'hash1', updated_at: 't' } }) },
+      { method: 'GET', match: `/agents/${AGENT_ID}/layout/main`, handler: () => ({ body: { layout: {} } }) },
+      { method: 'GET', match: `/agents/${AGENT_ID}`, handler: () => ({ body: detail }) },
+      { method: 'GET', match: '/platform/models', handler: () => ({ body: { models: [] } }) },
+    ])
+    renderPage()
+    await screen.findByTestId('agent-name')
+    fireEvent.click(screen.getByTestId('module-graph'))
+    await waitFor(() => expect(screen.getByTestId('graph-canvas')).toBeInTheDocument())
+
+    // 画布内新建节点包含 deep_agent 类型选项
+    fireEvent.click(screen.getByTestId('open-add-node'))
+    const form = screen.getByTestId('canvas-add-node-form')
+    expect(within(form).getByRole('option', { name: 'deep_agent' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('canvas-node-deep_research'))
+    await waitFor(() => expect(screen.getByTestId('deep-agent-config')).toBeInTheDocument())
+    // 模型与提示词字段对 deep_agent 显示
+    expect(screen.getByTestId('node-model-select')).toBeInTheDocument()
+
+    // backend 切换 filesystem -> 必须填 root_dir
+    fireEvent.change(screen.getByTestId('deep-backend-type'), { target: { value: 'filesystem' } })
+    expect(await screen.findByTestId('deep-backend-root-dir')).toBeInTheDocument()
+    fireEvent.change(screen.getByTestId('deep-backend-root-dir'), { target: { value: '/workspace/demo' } })
+    let node = useBuildStore.getState().spec.graph?.nodes?.find((n) => n.id === 'deep_research')
+    expect(node?.backend).toEqual({ type: 'filesystem', root_dir: '/workspace/demo' })
+
+    // 添加子 Agent
+    fireEvent.click(screen.getByTestId('deep-add-subagent'))
+    expect(await screen.findByTestId('deep-subagent-0')).toBeInTheDocument()
+    const nameInput = screen.getByTestId('deep-subagent-0').querySelector('input') as HTMLInputElement
+    fireEvent.change(nameInput, { target: { value: 'web_researcher' } })
+    node = useBuildStore.getState().spec.graph?.nodes?.find((n) => n.id === 'deep_research')
+    const subs = (node?.subagents as Array<{ name?: string }> | undefined) ?? []
+    expect(subs[0]?.name).toBe('web_researcher')
+
+    // 添加权限规则 & Rubric
+    fireEvent.click(screen.getByTestId('deep-add-permission'))
+    expect(await screen.findByTestId('deep-permission-0')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('deep-add-rubric'))
+    node = useBuildStore.getState().spec.graph?.nodes?.find((n) => n.id === 'deep_research')
+    expect(node?.rubric).toMatchObject({ max_iterations: 2 })
+  })
+})

@@ -11,6 +11,7 @@ from app.config import Settings, get_settings
 from app.contexts.assets.application.knowledge_service import KnowledgeService
 from app.contexts.assets.application.resource_service import ResourceRegistryService
 from app.contexts.assets.application.service import ToolRegistryService
+from app.contexts.assets.infrastructure.embeddings import build_embedding_provider
 from app.contexts.assets.infrastructure.repository import AssetsRepository
 from app.contexts.authoring.application.contracts import AuthoringCatalogFacade
 from app.contexts.authoring.application.service import AuthoringService
@@ -62,7 +63,8 @@ async def startup(app: Any) -> None:
     assets_repo = AssetsRepository(db)
     await assets_repo.ensure_schema()
     tool_registry = ToolRegistryService(repo=assets_repo)
-    knowledge = KnowledgeService(repo=assets_repo)
+    embedding_provider = build_embedding_provider(settings)
+    knowledge = KnowledgeService(repo=assets_repo, embedding=embedding_provider)
     resource_registry = ResourceRegistryService(repo=assets_repo)
     model_catalog = ModelCatalogService(repo=platform_repo)
     await model_catalog.ensure_seed(settings.supported_models_seed)

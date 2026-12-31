@@ -37,6 +37,7 @@ export type NodeKind =
   | 'template'
   | 'retrieval'
   | 'subgraph'
+  | 'deep_agent'
   | 'end'
 
 const NODE_KINDS: ReadonlySet<string> = new Set([
@@ -50,6 +51,7 @@ const NODE_KINDS: ReadonlySet<string> = new Set([
   'template',
   'retrieval',
   'subgraph',
+  'deep_agent',
   'end',
 ])
 

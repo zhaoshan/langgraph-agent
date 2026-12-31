@@ -142,3 +142,50 @@ async def fork_thread(thread_id: str, body: ForkRequest, request: Request) -> di
     return await _svc(request).fork_thread(
         thread_id, checkpoint_id=body.checkpoint_id, update=body.update, as_node=body.as_node
     )
+
+
+# ------------------------------------------------------------ store (memory browser)
+@router.get("/store/items")
+async def store_items(
+    request: Request,
+    namespace: str = Query(..., min_length=1),
+    query: str = Query(default=""),
+    limit: int = Query(default=20, ge=1, le=100),
+) -> dict[str, Any]:
+    store = request.app.state.container.store
+    ns = tuple(p for p in namespace.replace("/", ":").split(":") if p)
+    if not ns:
+        return {"namespace": [], "items": []}
+    try:
+        if query.strip():
+            try:
+                items = await store.asearch(ns, query=query.strip(), limit=limit)
+            except Exception:  # noqa: BLE001 - 未建向量索引时退化为枚举
+                items = await store.asearch(ns, limit=limit)
+        else:
+            items = await store.asearch(ns, limit=limit)
+    except Exception as exc:  # noqa: BLE001 - store 错误降级为空
+        return {"namespace": list(ns), "items": [], "error": type(exc).__name__}
+    out = [
+        {
+            "namespace": list(getattr(item, "namespace", ns)),
+            "key": getattr(item, "key", ""),
+            "value": getattr(item, "value", None),
+            "score": getattr(item, "score", None),
+            "updated_at": str(getattr(item, "updated_at", "") or ""),
+        }
+        for item in items
+    ]
+    return {"namespace": list(ns), "items": _jsonable(out)}
+
+
+@router.delete("/store/items")
+async def store_delete(
+    request: Request,
+    namespace: str = Query(..., min_length=1),
+    key: str = Query(..., min_length=1),
+) -> dict[str, Any]:
+    store = request.app.state.container.store
+    ns = tuple(p for p in namespace.replace("/", ":").split(":") if p)
+    await store.adelete(ns, key)
+    return {"deleted": True, "namespace": list(ns), "key": key}

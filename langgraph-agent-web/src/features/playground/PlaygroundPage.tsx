@@ -26,6 +26,24 @@ interface TimelineItem {
   error?: string | null
 }
 
+interface SubagentItem {
+  id: string
+  name: string
+  parent_node?: string
+  ns?: string
+  status: 'running' | 'done' | 'error'
+  text: string
+  output?: string
+  error?: string
+}
+
+interface TodoItem {
+  content?: string
+  status?: string
+  id?: string
+  [key: string]: unknown
+}
+
 function errText(e: unknown): string {
   if (e instanceof ApiError) return `${e.code}: ${e.message}`
   return e instanceof Error ? e.message : String(e)
@@ -52,6 +70,8 @@ export default function PlaygroundPage() {
   const [stateSnap, setStateSnap] = useState<unknown>(null)
   const [history, setHistory] = useState<CheckpointSnapshot[]>([])
   const [trace, setTrace] = useState<unknown>(null)
+  const [subagents, setSubagents] = useState<SubagentItem[]>([])
+  const [todos, setTodos] = useState<TodoItem[]>([])
   const [forkCheckpoint, setForkCheckpoint] = useState('')
   const [forkUpdate, setForkUpdate] = useState('{"messages":[{"role":"user","content":"查询账户余额"}]}')
 
@@ -84,6 +104,8 @@ export default function PlaygroundPage() {
         setSession(s)
         setMessages([])
         setTimeline([])
+        setSubagents([])
+        setTodos([])
         setEvents([])
         setStateSnap(null)
         setHistory([])
@@ -122,6 +144,37 @@ export default function PlaygroundPage() {
         streamingRef.current += delta
         setStreaming(streamingRef.current)
       }
+    } else if (ev.type === 'subagent.start' || ev.type === 'subagent.delta' || ev.type === 'subagent.end') {
+      const rawName = String(ev.data.subagent ?? ev.data.name ?? ev.data.id ?? 'subagent')
+      const parentNode = ev.data.parent_node ? String(ev.data.parent_node) : undefined
+      const ns = ev.data.ns ? String(ev.data.ns) : undefined
+      const sid = `${parentNode ?? ''}:${ns ?? ''}:${rawName}`
+      setSubagents((prev) => {
+        const idx = prev.findIndex((x) => x.id === sid)
+        const existing = idx >= 0 ? prev[idx] : { id: sid, name: rawName, parent_node: parentNode, ns, status: 'running' as const, text: '' }
+        let next: SubagentItem = { ...existing, status: 'running' }
+        if (ev.type === 'subagent.start') {
+          next = { ...next, status: 'running', text: '' }
+        } else if (ev.type === 'subagent.delta') {
+          const delta = String(ev.data.delta ?? ev.data.content ?? ev.data.text ?? '')
+          next = { ...next, text: existing.text + delta }
+        } else {
+          const status = String(ev.data.status ?? 'done')
+          next = {
+            ...next,
+            status: status === 'error' || status === 'failed' ? 'error' : 'done',
+            output: ev.data.output != null ? String(ev.data.output) : existing.text,
+            error: ev.data.error ? String(ev.data.error) : undefined,
+          }
+        }
+        return idx >= 0 ? prev.map((x, i) => (i === idx ? next : x)) : [...prev, next]
+      })
+    } else if (ev.type === 'custom' && (ev.data.type === 'todo.updated' || ev.data.kind === 'todo.updated' || Array.isArray(ev.data.todos))) {
+      const list = Array.isArray(ev.data.todos) ? (ev.data.todos as TodoItem[]) : []
+      setTodos(list)
+    } else if (ev.type === 'todo.updated') {
+      const list = Array.isArray(ev.data.todos) ? (ev.data.todos as TodoItem[]) : Array.isArray(ev.data.items) ? (ev.data.items as TodoItem[]) : []
+      setTodos(list)
     } else if (ev.type === 'interrupt.requested') {
       setPendingInterrupt({
         interrupt_id: String(ev.data.interrupt_id ?? ''),
@@ -330,6 +383,40 @@ export default function PlaygroundPage() {
               <span className="text-[11px] font-normal text-[var(--muted)]">events: {events.length}</span>
             </div>
             <pre data-testid="state-json" className="max-h-40 overflow-auto rounded bg-slate-50 p-2 text-[11px]">{JSON.stringify(stateSnap, null, 2)}</pre>
+          </div>
+
+          <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3" data-testid="subagent-panel">
+            <div className="mb-1 text-[13px] font-semibold">子 Agent（subagents）</div>
+            <div className="flex flex-col gap-1" data-testid="subagent-list">
+              {subagents.map((sub) => (
+                <div key={sub.id} className="rounded-md border border-[var(--line)] p-2 text-[12px]" data-testid={`subagent-item-${sub.name}`}>
+                  <div className="flex items-center gap-2">
+                    <span className={`inline-block h-2 w-2 rounded-full ${sub.status === 'running' ? 'bg-amber-400' : sub.status === 'error' ? 'bg-rose-500' : 'bg-emerald-500'}`} />
+                    <span className="font-mono font-medium">{sub.name}</span>
+                    {sub.parent_node ? <span className="text-[11px] text-[var(--muted)]">parent={sub.parent_node}</span> : null}
+                    {sub.ns ? <span className="text-[11px] text-[var(--muted)]">ns={sub.ns}</span> : null}
+                    <span className="ml-auto text-[11px] text-[var(--muted)]">{sub.status}</span>
+                  </div>
+                  {sub.text || sub.output ? <div className="mt-1 whitespace-pre-wrap text-[11px] text-[var(--ink-2)]">{sub.output || sub.text}</div> : null}
+                  {sub.error ? <div className="mt-1 text-[11px] text-rose-600">{sub.error}</div> : null}
+                </div>
+              ))}
+              {!subagents.length ? <span className="text-[12px] text-[var(--muted)]">暂无子 Agent 事件</span> : null}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3" data-testid="todo-panel">
+            <div className="mb-1 text-[13px] font-semibold">任务规划（todos）</div>
+            <div className="flex flex-col gap-1 text-[12px]" data-testid="todo-list">
+              {todos.map((todo, i) => (
+                <div key={todo.id ?? i} className="flex items-center gap-2">
+                  <span className={`inline-block h-2 w-2 rounded-full ${todo.status === 'completed' ? 'bg-emerald-500' : todo.status === 'in_progress' ? 'bg-amber-400' : 'bg-slate-300'}`} />
+                  <span>{String(todo.content ?? todo.title ?? '')}</span>
+                  <span className="ml-auto text-[11px] text-[var(--muted)]">{String(todo.status ?? '')}</span>
+                </div>
+              ))}
+              {!todos.length ? <span className="text-[12px] text-[var(--muted)]">暂无 todo 更新</span> : null}
+            </div>
           </div>
 
           <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3">

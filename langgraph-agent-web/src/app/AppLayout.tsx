@@ -18,6 +18,9 @@ export default function AppLayout() {
         <Link to="/" className={cls(location.pathname === '/')}>
           Agent 列表
         </Link>
+        <Link to="/resources" className={cls(location.pathname.startsWith('/resources'))}>
+          资源管理
+        </Link>
         {agentId ? (
           <>
             <div className="mt-3 px-2 text-[11px] uppercase tracking-wide text-[var(--muted)]">当前 Agent</div>

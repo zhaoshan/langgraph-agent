@@ -17,6 +17,8 @@ os.environ.setdefault(
 )
 os.environ.setdefault("INTERNAL_TOKEN", INTERNAL_TOKEN)
 os.environ.setdefault("RUNTIME_BASE_URL", "http://127.0.0.1:8010")
+os.environ.setdefault("FAKE_EMBEDDINGS", "true")
+os.environ.setdefault("EMBEDDING_DIMS", "64")
 
 
 def pg_reachable(host: str = "127.0.0.1", port: int = 5433) -> bool:
