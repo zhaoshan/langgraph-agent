@@ -1,0 +1,69 @@
+"""Tools infrastructure：pgvector 检索器（检索 + 可选证据融合/超时降级）。"""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import psycopg
+from psycopg.rows import dict_row
+
+from app.contexts.tools.domain.embedding import embed_text, vector_literal
+from app.contexts.tools.domain.fusion import fuse_evidence
+from app.shared.logging import log_warning
+
+
+class PgVectorRetriever:
+    def __init__(self, database_url: str, *, timeout_seconds: float = 10.0) -> None:
+        self._dsn = database_url
+        self._timeout = timeout_seconds
+
+    async def search(self, retriever: Any, query: str, *, fusion: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+        config = getattr(retriever, "config", None) or {}
+        if not isinstance(config, dict):
+            config = {}
+        collection = str(config.get("collection") or getattr(retriever, "id", "") or "").strip()
+        q = (query or "").strip()
+        if not collection or not q:
+            return []
+        try:
+            top_k = max(1, min(int(config.get("top_k") or getattr(retriever, "top_k", 5) or 5), 50))
+            min_score = float(config.get("min_score", getattr(retriever, "min_score", 0.0) or 0.0))
+            raw = await asyncio.wait_for(
+                self._query(collection, q, top_k, min_score),
+                timeout=self._timeout,
+            )
+        except Exception as exc:  # noqa: BLE001 - 检索失败降级不中断主链路
+            log_warning("retrieval", "pgvector search degraded", retriever=getattr(retriever, "id", ""), error=type(exc).__name__)
+            return []
+        if isinstance(fusion, dict) and fusion.get("enabled", True):
+            return fuse_evidence(raw, q, fusion)
+        return raw[:top_k]
+
+    async def _query(self, collection: str, query: str, top_k: int, min_score: float) -> list[dict[str, Any]]:
+        q_vec = vector_literal(embed_text(query))
+        sql = """
+            SELECT c.chunk_id, c.document_id, c.collection_id, c.content,
+                   d.title AS document_title,
+                   1 - (c.embedding <=> %s::vector) AS score
+              FROM knowledge_chunks c
+              JOIN knowledge_documents d ON d.document_id = c.document_id
+             WHERE c.collection_id = %s AND 1 - (c.embedding <=> %s::vector) >= %s
+             ORDER BY c.embedding <=> %s::vector
+             LIMIT %s
+        """
+        async with await psycopg.AsyncConnection.connect(self._dsn, autocommit=True) as conn:
+            async with conn.cursor(row_factory=dict_row) as cur:
+                await cur.execute(sql, (q_vec, collection, q_vec, min_score, q_vec, top_k))
+                rows = await cur.fetchall()
+        return [
+            {
+                "chunk_id": r["chunk_id"],
+                "document_id": r["document_id"],
+                "collection_id": r["collection_id"],
+                "content": r.get("content") or "",
+                "source": r.get("document_title") or r["document_id"],
+                "score": round(float(r.get("score") or 0.0), 6),
+            }
+            for r in rows
+        ]

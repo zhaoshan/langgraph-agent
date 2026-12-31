@@ -312,5 +312,5 @@ class _NoopToolRunner:
 
 
 class _NoopRetriever:
-    async def search(self, retriever: Any, query: str) -> list[dict[str, Any]]:
+    async def search(self, retriever: Any, query: str, *, fusion: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         return []

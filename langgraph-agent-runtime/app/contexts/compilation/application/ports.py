@@ -17,7 +17,9 @@ class ToolRunnerPort(Protocol):
 
 
 class RetrieverPort(Protocol):
-    async def search(self, retriever: RetrieverDef, query: str) -> list[dict[str, Any]]: ...
+    async def search(
+        self, retriever: RetrieverDef, query: str, *, fusion: dict[str, Any] | None = None
+    ) -> list[dict[str, Any]]: ...
 
 
 class SpecGraphBuilderPort(Protocol):

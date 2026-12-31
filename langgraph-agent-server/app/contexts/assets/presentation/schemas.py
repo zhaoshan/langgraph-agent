@@ -36,3 +36,21 @@ class UpdateToolRequest(_Req):
     consequential: bool | None = None
     approval_required: bool | None = None
     enabled: bool | None = None
+
+
+class CreateCollectionRequest(_Req):
+    name: str = Field(min_length=1, max_length=128)
+    description: str = Field(default="", max_length=1000)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class AddDocumentRequest(_Req):
+    title: str = Field(default="", max_length=200)
+    content: str = Field(min_length=1, max_length=2_000_000)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class SearchKnowledgeRequest(_Req):
+    query: str = Field(min_length=1, max_length=2000)
+    top_k: int = Field(default=5, ge=1, le=50)
+    min_score: float = Field(default=0.0, ge=-1.0, le=1.0)

@@ -81,12 +81,14 @@ def compile_retrieval(ctx: Any, node: NodeDef) -> tuple[Any, dict[str, Any]]:
         else:
             query = render_template(node.query_from, ctx.render_values(state))
         docs: list[dict[str, Any]] = []
+        fusion = getattr(node, "fusion", None)
+        fusion_cfg = fusion if isinstance(fusion, dict) else None
         for rid in node.retrievers:
             rdef = ctx.spec.retriever_map().get(rid)
             if rdef is None:
                 continue
             try:
-                found = await ctx.retriever_port.search(rdef, query)
+                found = await ctx.retriever_port.search(rdef, query, fusion=fusion_cfg)
                 docs.extend(found)
             except Exception as exc:  # noqa: BLE001 - 检索失败降级不中断主链路
                 ctx.log_warning("retrieval failed", retriever=rid, error=type(exc).__name__)
