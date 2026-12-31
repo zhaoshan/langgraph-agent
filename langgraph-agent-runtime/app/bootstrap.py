@@ -20,6 +20,7 @@ from app.contexts.observability.infrastructure.tracer import LangfuseTracer, Rec
 from app.contexts.tools.application.service import ToolExecutionService
 from app.contexts.tools.infrastructure.builtin_tools import BuiltinToolBackend
 from app.contexts.tools.infrastructure.http_tool import HttpToolBackend
+from app.contexts.tools.infrastructure.mcp_tool import McpToolBackend
 from app.contexts.tools.infrastructure.pg_retriever import PgVectorRetriever
 from app.contexts.tools.infrastructure.secret_resolver import EnvSecretResolver
 from app.shared.logging import log_info, setup_logging
@@ -69,7 +70,10 @@ async def startup(app: Any) -> None:
     builtin_tool_backend = BuiltinToolBackend(
         http_backend=http_tool_backend, secret_resolver=secret_resolver, store=store
     )
-    tool_runner = ToolExecutionService(backends={"builtin": builtin_tool_backend, "http": http_tool_backend})
+    mcp_tool_backend = McpToolBackend(secret_resolver)
+    tool_runner = ToolExecutionService(
+        backends={"builtin": builtin_tool_backend, "http": http_tool_backend, "mcp": mcp_tool_backend}
+    )
     retriever_port = PgVectorRetriever(settings.database_url)
     use_case = CompileAgentSpecUseCase(LangGraphSpecCompiler(), max_cache=settings.compile_cache_size)
     compiler_facade = AgentSpecCompilerFacade(use_case)

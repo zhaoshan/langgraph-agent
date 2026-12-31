@@ -22,3 +22,4 @@
 | `TOOL_SECRET_MISSING` | runtime ToolResult.error_code | secret_ref 无法解析 | runtime/tools |
 | `TOOL_NOT_IMPLEMENTED` | runtime ToolResult.error_code | 内置/连接器能力在后续子阶段实现 | runtime/tools |
 | `TOOL_TYPE_UNSUPPORTED` | runtime ToolResult.error_code | 工具类型无执行后端 | runtime/tools |
+| `TOOL_MCP_ERROR` | runtime ToolResult.error_code | MCP 调用失败/返回错误 | runtime/tools |

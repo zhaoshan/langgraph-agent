@@ -41,6 +41,7 @@ ignore = ["E501"]
 [tool.ruff.lint.per-file-ignores]
 "app/contexts/*/presentation/router.py" = ["B008"]
 "app/contexts/*/presentation/knowledge_router.py" = ["B008"]
+"app/contexts/*/presentation/resources_router.py" = ["B008"]
 "app/shared/authz.py" = ["B008"]
 
 [tool.mypy]

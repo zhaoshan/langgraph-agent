@@ -8,6 +8,7 @@ from psycopg.types.json import Jsonb
 
 from app.contexts.assets.domain.knowledge import KnowledgeNotFoundError
 from app.contexts.assets.domain.models import ToolNotFoundError
+from app.contexts.assets.domain.resources import ResourceNotFoundError
 from app.databases.pg import PgDatabase
 from app.shared.clock import to_iso
 
@@ -58,6 +59,35 @@ CREATE TABLE IF NOT EXISTS knowledge_chunks (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS knowledge_chunks_col_idx ON knowledge_chunks(collection_id);
+CREATE TABLE IF NOT EXISTS mcp_servers (
+  server_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  transport TEXT NOT NULL DEFAULT 'http',
+  url TEXT NOT NULL DEFAULT '',
+  command TEXT NOT NULL DEFAULT '',
+  args JSONB NOT NULL DEFAULT '[]'::jsonb,
+  auth_ref TEXT NOT NULL DEFAULT '',
+  tools_allowlist JSONB NOT NULL DEFAULT '[]'::jsonb,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS skills (
+  skill_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  mode TEXT NOT NULL DEFAULT 'llm',
+  prompt TEXT NOT NULL DEFAULT '',
+  script TEXT NOT NULL DEFAULT '',
+  input_schema JSONB NOT NULL DEFAULT '{}'::jsonb,
+  output_contract JSONB NOT NULL DEFAULT '{}'::jsonb,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 """
 
 
@@ -344,3 +374,131 @@ class AssetsRepository:
             }
             for r in rows
         ]
+
+
+    # ---------------------------------------------------------------- mcp servers
+    @staticmethod
+    def _mcp(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": row["server_id"],
+            "server_id": row["server_id"],
+            "name": row.get("name") or "",
+            "description": row.get("description") or "",
+            "transport": row.get("transport") or "http",
+            "url": row.get("url") or "",
+            "command": row.get("command") or "",
+            "args": row.get("args") or [],
+            "auth_ref": row.get("auth_ref") or "",
+            "tools_allowlist": row.get("tools_allowlist") or [],
+            "enabled": bool(row.get("enabled", True)),
+            "created_by": row.get("created_by") or "",
+            "created_at": to_iso(row.get("created_at")),
+            "updated_at": to_iso(row.get("updated_at")),
+        }
+
+    async def list_mcp_servers(self, *, include_disabled: bool = False) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM mcp_servers"
+        if not include_disabled:
+            sql += " WHERE enabled = TRUE"
+        sql += " ORDER BY server_id LIMIT 200"
+        return [self._mcp(r) for r in await self._db.fetch_all(sql)]
+
+    async def get_mcp_server(self, server_id: str) -> dict[str, Any] | None:
+        row = await self._db.fetch_one("SELECT * FROM mcp_servers WHERE server_id=%s", (server_id,))
+        return self._mcp(row) if row else None
+
+    async def create_mcp_server(
+        self, *, server_id: str, name: str, description: str, transport: str, url: str, command: str,
+        args: list[str], auth_ref: str, tools_allowlist: list[str], enabled: bool, created_by: str,
+    ) -> dict[str, Any] | None:
+        row = await self._db.fetch_one(
+            """
+            INSERT INTO mcp_servers(server_id, name, description, transport, url, command, args, auth_ref, tools_allowlist, enabled, created_by)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (server_id) DO NOTHING RETURNING *
+            """,
+            (server_id, name, description, transport, url, command, Jsonb(args), auth_ref, Jsonb(tools_allowlist), enabled, created_by),
+        )
+        return self._mcp(row) if row else None
+
+    async def update_mcp_server(
+        self, server_id: str, *, name: str, description: str, transport: str, url: str, command: str,
+        args: list[str], auth_ref: str, tools_allowlist: list[str], enabled: bool,
+    ) -> dict[str, Any]:
+        row = await self._db.fetch_one(
+            """
+            UPDATE mcp_servers SET name=%s, description=%s, transport=%s, url=%s, command=%s,
+                   args=%s, auth_ref=%s, tools_allowlist=%s, enabled=%s, updated_at=now()
+             WHERE server_id=%s RETURNING *
+            """,
+            (name, description, transport, url, command, Jsonb(args), auth_ref, Jsonb(tools_allowlist), enabled, server_id),
+        )
+        if row is None:
+            raise ResourceNotFoundError(f"MCP 服务器不存在: {server_id}")
+        return self._mcp(row)
+
+    async def delete_mcp_server(self, server_id: str) -> bool:
+        row = await self._db.fetch_one("DELETE FROM mcp_servers WHERE server_id=%s RETURNING server_id", (server_id,))
+        return row is not None
+
+    # ---------------------------------------------------------------- skills
+    @staticmethod
+    def _skill(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": row["skill_id"],
+            "skill_id": row["skill_id"],
+            "name": row.get("name") or "",
+            "description": row.get("description") or "",
+            "mode": row.get("mode") or "llm",
+            "prompt": row.get("prompt") or "",
+            "script": row.get("script") or "",
+            "input_schema": row.get("input_schema") or {},
+            "output_contract": row.get("output_contract") or {},
+            "enabled": bool(row.get("enabled", True)),
+            "created_by": row.get("created_by") or "",
+            "created_at": to_iso(row.get("created_at")),
+            "updated_at": to_iso(row.get("updated_at")),
+        }
+
+    async def list_skills(self, *, include_disabled: bool = False) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM skills"
+        if not include_disabled:
+            sql += " WHERE enabled = TRUE"
+        sql += " ORDER BY skill_id LIMIT 200"
+        return [self._skill(r) for r in await self._db.fetch_all(sql)]
+
+    async def get_skill(self, skill_id: str) -> dict[str, Any] | None:
+        row = await self._db.fetch_one("SELECT * FROM skills WHERE skill_id=%s", (skill_id,))
+        return self._skill(row) if row else None
+
+    async def create_skill(
+        self, *, skill_id: str, name: str, description: str, mode: str, prompt: str, script: str,
+        input_schema: dict[str, Any], output_contract: dict[str, Any], enabled: bool, created_by: str,
+    ) -> dict[str, Any] | None:
+        row = await self._db.fetch_one(
+            """
+            INSERT INTO skills(skill_id, name, description, mode, prompt, script, input_schema, output_contract, enabled, created_by)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (skill_id) DO NOTHING RETURNING *
+            """,
+            (skill_id, name, description, mode, prompt, script, Jsonb(input_schema), Jsonb(output_contract), enabled, created_by),
+        )
+        return self._skill(row) if row else None
+
+    async def update_skill(
+        self, skill_id: str, *, name: str, description: str, mode: str, prompt: str, script: str,
+        input_schema: dict[str, Any], output_contract: dict[str, Any], enabled: bool,
+    ) -> dict[str, Any]:
+        row = await self._db.fetch_one(
+            """
+            UPDATE skills SET name=%s, description=%s, mode=%s, prompt=%s, script=%s,
+                   input_schema=%s, output_contract=%s, enabled=%s, updated_at=now()
+             WHERE skill_id=%s RETURNING *
+            """,
+            (name, description, mode, prompt, script, Jsonb(input_schema), Jsonb(output_contract), enabled, skill_id),
+        )
+        if row is None:
+            raise ResourceNotFoundError(f"技能不存在: {skill_id}")
+        return self._skill(row)
+
+    async def delete_skill(self, skill_id: str) -> bool:
+        row = await self._db.fetch_one("DELETE FROM skills WHERE skill_id=%s RETURNING skill_id", (skill_id,))
+        return row is not None

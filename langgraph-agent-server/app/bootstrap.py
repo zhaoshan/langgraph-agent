@@ -9,6 +9,7 @@ from app.boundary.publish_lock import PublishLock
 from app.boundary.runtime_client import RuntimeClient
 from app.config import Settings, get_settings
 from app.contexts.assets.application.knowledge_service import KnowledgeService
+from app.contexts.assets.application.resource_service import ResourceRegistryService
 from app.contexts.assets.application.service import ToolRegistryService
 from app.contexts.assets.infrastructure.repository import AssetsRepository
 from app.contexts.authoring.application.contracts import AuthoringCatalogFacade
@@ -41,6 +42,7 @@ class ServerContainer:
     assets_repo: AssetsRepository
     tool_registry: ToolRegistryService
     knowledge: KnowledgeService
+    resource_registry: ResourceRegistryService
 
 
 async def startup(app: Any) -> None:
@@ -61,6 +63,7 @@ async def startup(app: Any) -> None:
     await assets_repo.ensure_schema()
     tool_registry = ToolRegistryService(repo=assets_repo)
     knowledge = KnowledgeService(repo=assets_repo)
+    resource_registry = ResourceRegistryService(repo=assets_repo)
     model_catalog = ModelCatalogService(repo=platform_repo)
     await model_catalog.ensure_seed(settings.supported_models_seed)
 
@@ -94,6 +97,7 @@ async def startup(app: Any) -> None:
         assets_repo=assets_repo,
         tool_registry=tool_registry,
         knowledge=knowledge,
+        resource_registry=resource_registry,
     )
     log_info("bootstrap", "server started", runtime=settings.runtime_base_url, auth_mode=settings.auth_mode)
 

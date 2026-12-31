@@ -54,3 +54,51 @@ class SearchKnowledgeRequest(_Req):
     query: str = Field(min_length=1, max_length=2000)
     top_k: int = Field(default=5, ge=1, le=50)
     min_score: float = Field(default=0.0, ge=-1.0, le=1.0)
+
+
+class CreateMcpServerRequest(_Req):
+    id: str = Field(default="", max_length=64)
+    name: str = Field(default="", max_length=128)
+    description: str = Field(default="", max_length=1000)
+    transport: str = "http"
+    url: str = Field(default="", max_length=500)
+    command: str = Field(default="", max_length=200)
+    args: list[str] = Field(default_factory=list)
+    auth_ref: str = Field(default="", max_length=200)
+    tools_allowlist: list[str] = Field(default_factory=list)
+    enabled: bool = True
+
+
+class UpdateMcpServerRequest(_Req):
+    name: str | None = Field(default=None, max_length=128)
+    description: str | None = Field(default=None, max_length=1000)
+    transport: str | None = None
+    url: str | None = Field(default=None, max_length=500)
+    command: str | None = Field(default=None, max_length=200)
+    args: list[str] | None = None
+    auth_ref: str | None = Field(default=None, max_length=200)
+    tools_allowlist: list[str] | None = None
+    enabled: bool | None = None
+
+
+class CreateSkillRequest(_Req):
+    id: str = Field(default="", max_length=64)
+    name: str = Field(default="", max_length=128)
+    description: str = Field(default="", max_length=1000)
+    mode: str = "llm"
+    prompt: str = Field(default="", max_length=20000)
+    script: str = Field(default="", max_length=50000)
+    input_schema: dict[str, Any] = Field(default_factory=dict)
+    output_contract: dict[str, Any] = Field(default_factory=dict)
+    enabled: bool = True
+
+
+class UpdateSkillRequest(_Req):
+    name: str | None = Field(default=None, max_length=128)
+    description: str | None = Field(default=None, max_length=1000)
+    mode: str | None = None
+    prompt: str | None = Field(default=None, max_length=20000)
+    script: str | None = Field(default=None, max_length=50000)
+    input_schema: dict[str, Any] | None = None
+    output_contract: dict[str, Any] | None = None
+    enabled: bool | None = None
