@@ -13,11 +13,15 @@ from app.contexts.compilation.application.use_cases import CompileAgentSpecUseCa
 from app.contexts.compilation.infrastructure.compiler import LangGraphSpecCompiler
 from app.contexts.compilation.infrastructure.model_factory import FakeModelFactory, LangChainModelFactory
 from app.contexts.execution.application.use_cases.runtime_service import RuntimeService
-from app.contexts.execution.infrastructure.connectors import BasicToolRunner, EmptyRetriever
+from app.contexts.execution.infrastructure.connectors import EmptyRetriever
 from app.contexts.execution.infrastructure.engine.langgraph_engine import LangGraphEngine
 from app.contexts.execution.infrastructure.engine.registry import GraphRegistry
 from app.contexts.execution.infrastructure.persistence.memory_repo import InMemoryRuntimeRepository
 from app.contexts.observability.infrastructure.tracer import LangfuseTracer, RecordingTracer
+from app.contexts.tools.application.service import ToolExecutionService
+from app.contexts.tools.infrastructure.builtin_tools import BuiltinToolBackend
+from app.contexts.tools.infrastructure.http_tool import HttpToolBackend
+from app.contexts.tools.infrastructure.secret_resolver import EnvSecretResolver
 from app.shared.logging import log_info, setup_logging
 
 
@@ -60,7 +64,10 @@ async def startup(app: Any) -> None:
     await store.setup()
 
     model_factory = FakeModelFactory() if settings.fake_models else LangChainModelFactory()
-    tool_runner = BasicToolRunner()
+    secret_resolver = EnvSecretResolver()
+    http_tool_backend = HttpToolBackend(secret_resolver)
+    builtin_tool_backend = BuiltinToolBackend(http_backend=http_tool_backend, secret_resolver=secret_resolver)
+    tool_runner = ToolExecutionService(backends={"builtin": builtin_tool_backend, "http": http_tool_backend})
     retriever_port = EmptyRetriever()
     use_case = CompileAgentSpecUseCase(LangGraphSpecCompiler(), max_cache=settings.compile_cache_size)
     compiler_facade = AgentSpecCompilerFacade(use_case)

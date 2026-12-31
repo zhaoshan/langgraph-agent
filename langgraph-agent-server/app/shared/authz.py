@@ -29,6 +29,8 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
         "eval:read",
         "eval:write",
         "settings:write",
+        "tool:read",
+        "tool:manage",
     }
 )
 
