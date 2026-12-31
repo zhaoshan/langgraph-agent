@@ -1,5 +1,6 @@
 import {
   Background,
+  ConnectionLineType,
   Controls,
   MiniMap,
   Panel,
@@ -47,6 +48,7 @@ export interface GraphCanvasProps {
   onSelectEdge?: (edgeId: string) => void
   onConnect?: (source: string, target: string) => void
   onNodeDragStop?: (nodeId: string, position: { x: number; y: number }) => void
+  onReconnect?: (edgeId: string, source: string, target: string) => void
 }
 
 export function GraphCanvas({
@@ -58,6 +60,7 @@ export function GraphCanvas({
   onSelectEdge,
   onConnect,
   onNodeDragStop,
+  onReconnect,
 }: GraphCanvasProps) {
   const base = useMemo(() => specToFlow(spec), [spec])
   const entryId = spec.graph.entry
@@ -106,7 +109,8 @@ export function GraphCanvas({
     () =>
       base.edges.map((e) => ({
         ...e,
-        type: 'smoothstep',
+        type: ({ bezier: 'default', default: 'default', smoothstep: 'smoothstep', straight: 'straight', step: 'step' } as Record<string, string>)[String((e.data as { flowType?: string } | undefined)?.flowType || 'smoothstep')] ?? 'smoothstep',
+        reconnectable: true,
         animated: Boolean(e.label) && e.label !== 'default',
         style: e.id === selectedEdgeId ? { stroke: '#4f46e5', strokeWidth: 2.5 } : undefined,
         labelStyle: { fontSize: 10, fill: '#5a6272' },
@@ -147,16 +151,20 @@ export function GraphCanvas({
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onNodeClick={(_, node) => {
-          if (node.id.startsWith('__')) return
           onSelectNode?.(node.id)
         }}
         onEdgeClick={(_, edge) => onSelectEdge?.(edge.id)}
         onConnect={handleConnect}
+        onReconnect={(oldEdge, connection) => {
+          if (!connection.source || !connection.target) return
+          onReconnect?.(oldEdge.id, connection.source, connection.target)
+        }}
         onNodeDragStop={(_, node) => {
-          if (node.id.startsWith('__')) return
           onNodeDragStop?.(node.id, node.position)
         }}
         fitView
+        connectionRadius={28}
+        connectionLineType={ConnectionLineType.SmoothStep}
         deleteKeyCode={null}
         proOptions={{ hideAttribution: true }}
       >

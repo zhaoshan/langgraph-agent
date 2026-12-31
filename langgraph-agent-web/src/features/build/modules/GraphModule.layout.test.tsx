@@ -12,13 +12,22 @@ vi.mock('../graph/GraphCanvas', () => {
   const style = { border: '#000', bg: '#fff', color: '#000', label: 'x' }
   return {
     NODE_KIND_STYLE: new Proxy({}, { get: () => style }),
-    GraphCanvas: (props: { positions?: Record<string, { x: number; y: number }>; onNodeDragStop?: (id: string, pos: { x: number; y: number }) => void }) => {
+    GraphCanvas: (props: {
+      positions?: Record<string, { x: number; y: number }>
+      onNodeDragStop?: (id: string, pos: { x: number; y: number }) => void
+      onSelectNode?: (id: string) => void
+      onSelectEdge?: (id: string) => void
+    }) => {
       canvasState.positions = props.positions ?? {}
       canvasState.drag = props.onNodeDragStop
       return (
         <div data-testid="mock-canvas">
           <pre data-testid="mock-positions">{JSON.stringify(props.positions ?? {})}</pre>
           <button data-testid="mock-drag" onClick={() => props.onNodeDragStop?.('start_node', { x: 111, y: 222 })}>drag</button>
+          <button data-testid="mock-drag-end" onClick={() => props.onNodeDragStop?.('__end__', { x: 900, y: 50 })}>drag-end</button>
+          <button data-testid="mock-select-start" onClick={() => props.onSelectNode?.('__start__')}>select-start</button>
+          <button data-testid="mock-select-end" onClick={() => props.onSelectNode?.('__end__')}>select-end</button>
+          <button data-testid="mock-select-edge" onClick={() => props.onSelectEdge?.('ge:0:s')}>select-edge</button>
         </div>
       )
     },
@@ -97,5 +106,59 @@ describe('GraphModule 布局持久化', () => {
     fireEvent.click(screen.getByTestId('mock-drag'))
     await waitFor(() => expect(calls.filter((c) => c.method === 'PUT').length).toBeGreaterThanOrEqual(2))
     expect(canvasState.positions.start_node).toEqual({ x: 111, y: 222 })
+  })
+})
+
+
+describe('GraphModule START/END 与边属性（AC-P2-14）', () => {
+  beforeEach(() => {
+    canvasState.positions = {}
+    canvasState.drag = undefined
+  })
+
+  it('AC-P2-14: START/END 可选中、可拖动保存、可重置位置；边可修改线条类型与目标节点', async () => {
+    const { calls } = installFetch([
+      { method: 'GET', match: '/platform/models', handler: () => ({ body: { models: [] } }) },
+      { method: 'GET', match: '/agents/agt_test/layout/main', handler: () => ({ body: { layout: { positions: { __start__: { x: 10, y: 20 } } } } }) },
+      { method: 'PUT', match: '/agents/agt_test/layout/main', handler: (_url, init) => ({ body: { layout: JSON.parse(String(init?.body ?? '{}')).layout } }) },
+    ])
+    render(<Harness />)
+    await waitFor(() => expect(screen.getByTestId('mock-positions')).toHaveTextContent('__start__'))
+
+    // 拖动 END 节点后保存布局
+    fireEvent.click(screen.getByTestId('mock-drag-end'))
+    await waitFor(() => {
+      const puts = calls.filter((c) => c.method === 'PUT')
+      expect(puts[puts.length - 1]?.body).toMatchObject({ layout: { positions: { __end__: { x: 900, y: 50 } } } })
+    })
+
+    // 选中 START 显示虚拟节点检查器与入口设置，重置位置
+    fireEvent.click(screen.getByTestId('mock-select-start'))
+    expect(await screen.findByTestId('pseudo-node-inspector')).toBeInTheDocument()
+    expect(screen.getByTestId('pseudo-entry-target')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('reset-pseudo-position'))
+    await waitFor(() => {
+      const puts = calls.filter((c) => c.method === 'PUT')
+      const last = JSON.parse(JSON.stringify(puts[puts.length - 1]?.body)) as { layout: { positions: Record<string, unknown> } }
+      expect(last.layout.positions.__start__).toBeUndefined()
+    })
+
+    // 选中 END 显示虚拟终点说明
+    fireEvent.click(screen.getByTestId('mock-select-end'))
+    expect(await screen.findByTestId('pseudo-node-inspector')).toBeInTheDocument()
+    expect(screen.getByTestId('node-basic-info')).toHaveTextContent('虚拟终点')
+
+    // 选中边：可修改线条类型与目标节点
+    fireEvent.click(screen.getByTestId('mock-select-edge'))
+    const typeSelect = await screen.findByTestId('edge-type')
+    fireEvent.change(typeSelect, { target: { value: 'straight' } })
+    await waitFor(() => {
+      // 通过重新渲染的 GraphModule 读取 store 不可行（Harness 内部 state），改为断言 UI 值保留
+      expect((screen.getByTestId('edge-type') as HTMLSelectElement).value).toBe('straight')
+    })
+    const targetSelect = screen.getByTestId('edge-target') as HTMLSelectElement
+    expect(targetSelect.value).toBe('intent_router')
+    fireEvent.change(targetSelect, { target: { value: 'start_node' } })
+    await waitFor(() => expect((screen.getByTestId('edge-target') as HTMLSelectElement).value).toBe('start_node'))
   })
 })

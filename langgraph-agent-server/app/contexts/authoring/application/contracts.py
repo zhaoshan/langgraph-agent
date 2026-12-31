@@ -23,8 +23,11 @@ class AuthoringCatalogFacade:
         return (await self._service.get_agent_specs_for_catalog(agent_id)).get("pointer")
 
     async def get_spec(self, agent_id: str, version: str) -> dict[str, Any] | None:
-        return await self._service.get_spec_raw(agent_id, version)
+        spec = await self._service.get_spec_raw(agent_id, version)
+        return await self._service.resolve_spec_for_execution(spec) if spec is not None else None
 
     async def get_draft(self, agent_id: str) -> dict[str, Any] | None:
         rec = (await self._service.get_agent_specs_for_catalog(agent_id)).get("draft")
-        return rec.spec if rec is not None else None
+        if rec is None:
+            return None
+        return await self._service.resolve_spec_for_execution(rec.spec)

@@ -310,7 +310,7 @@ export default function BuildPage() {
             {module === 'prompts' ? <PromptsModule spec={store.spec} update={store.update} /> : null}
             {module === 'graph' ? <GraphModule spec={store.spec} update={store.update} agentId={agentId} /> : null}
             {module === 'state' ? <StateModule spec={store.spec} update={store.update} /> : null}
-            {module === 'tools' ? <ToolsModule spec={store.spec} update={store.update} /> : null}
+            {module === 'tools' ? <ToolsModule spec={store.spec} update={store.update} agentId={agentId} /> : null}
             {module === 'runtime' ? <RuntimeModule spec={store.spec} update={store.update} /> : null}
           </div>
         </div>

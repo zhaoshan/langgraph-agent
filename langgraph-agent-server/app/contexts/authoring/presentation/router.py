@@ -124,6 +124,13 @@ async def diff_agent(
     return await _svc(request).diff(agent_id, from_version=from_version, to_version=to_version)
 
 
+@router.post("/agents/{agent_id}/spec/resolve-tools", summary="解析草稿中的平台工具引用")
+async def resolve_tool_refs(
+    agent_id: str, request: Request, _: AuthContext = Depends(require("agent:read"))
+) -> dict[str, Any]:
+    return await _svc(request).resolve_agent_tools(agent_id)
+
+
 @router.get("/agents/{agent_id}/layout/{graph_id}")
 async def get_layout(
     agent_id: str, graph_id: str, request: Request, _: AuthContext = Depends(require("agent:read"))

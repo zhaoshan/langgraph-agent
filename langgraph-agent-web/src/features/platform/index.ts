@@ -1,1 +1,7 @@
-export { listSupportedModels } from './api'
+export {
+  listBuiltinTools,
+  listPlatformTools,
+  listSupportedModels,
+  resolveAgentTools,
+} from './api'
+export type { BuiltinTool, PlatformTool, ToolRefInfo } from './api'

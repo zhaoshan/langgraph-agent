@@ -10,6 +10,62 @@ from urllib.parse import urlparse
 from app.shared.errors import DomainError
 
 TOOL_TYPES = frozenset({"builtin", "http", "mcp", "skill", "retriever"})
+ALLOWED_TOOL_OVERRIDE_KEYS = frozenset(
+    {"name", "description", "config", "input_schema", "timeout_seconds", "retry", "consequential", "approval_required"}
+)
+
+# 系统预置（内置实现）工具目录：仅展示与引用，不落平台工具表
+DEFAULT_BUILTIN_TOOLS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "current_time",
+        "name": "当前时间",
+        "description": "返回当前 UTC 时间 ISO 字符串",
+        "type": "builtin",
+        "config": {"builtin": "current_time"},
+        "input_schema": {"type": "object", "properties": {"timezone": {"type": "string", "default": "UTC"}}},
+    },
+    {
+        "id": "echo",
+        "name": "Echo",
+        "description": "回显输入参数（调试用）",
+        "type": "builtin",
+        "config": {"builtin": "echo"},
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "id": "http_request",
+        "name": "HTTP 请求",
+        "description": "发起通用 HTTP 请求（支持 secret_ref 鉴权）",
+        "type": "builtin",
+        "config": {"builtin": "http_request"},
+        "input_schema": {
+            "type": "object",
+            "required": ["url"],
+            "properties": {
+                "url": {"type": "string"},
+                "method": {"type": "string", "default": "GET"},
+                "headers": {"type": "object"},
+                "secret_ref": {"type": "string"},
+            },
+        },
+    },
+    {
+        "id": "webfetch",
+        "name": "网页抓取",
+        "description": "抓取指定 URL 内容（截断返回）",
+        "type": "builtin",
+        "config": {"builtin": "webfetch"},
+        "input_schema": {"type": "object", "required": ["url"], "properties": {"url": {"type": "string"}}},
+    },
+    {
+        "id": "handoff",
+        "name": "转人工",
+        "description": "转交人工队列",
+        "type": "builtin",
+        "config": {"builtin": "handoff"},
+        "input_schema": {"type": "object", "properties": {"queue": {"type": "string"}, "reason": {"type": "string"}}},
+    },
+)
 _TOOL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
 _SECRET_REF_RE = re.compile(r"^(?:env:[A-Za-z_][A-Za-z0-9_]*|secret://[A-Za-z0-9_./:-]+)$")
 

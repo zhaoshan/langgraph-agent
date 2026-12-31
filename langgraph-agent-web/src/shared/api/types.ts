@@ -104,8 +104,13 @@ export interface ToolDef {
   config?: Record<string, unknown>
   input_schema?: Record<string, unknown>
   timeout_seconds?: number | null
+  retry?: Record<string, unknown> | null
   consequential?: boolean
   approval_required?: boolean
+  enabled?: boolean
+  ref?: string
+  ref_version?: number | null
+  overrides?: Record<string, unknown>
   [key: string]: unknown
 }
 

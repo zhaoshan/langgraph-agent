@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { AgentSpecDoc } from '../../../shared/api/types'
-import { addNormalEdge, removeEdgeAt, removeNodeById, setEdgeDefault, setEntryNode, updateEdgeWhen } from './graphOps'
+import { addNormalEdge, reconnectEdge, removeEdgeAt, removeNodeById, setEdgeDefault, setEntryNode, updateEdgeSource, updateEdgeTarget, updateEdgeType, updateEdgeWhen } from './graphOps'
 import { parseFlowEdgeId, specToFlow } from './graphModel'
 
 function baseSpec(): AgentSpecDoc {
@@ -56,6 +56,7 @@ describe('graphOps 画布操作（AC-P2-12）', () => {
     expect(parseFlowEdgeId('ge:2:b:1')).toEqual({ edgeIndex: 2, branchIndex: 1 })
     expect(parseFlowEdgeId('ge:0:s')).toEqual({ edgeIndex: 0, branchIndex: null })
     expect(parseFlowEdgeId('e:__start__:a')).toBeNull()
+    expect(parseFlowEdgeId('ge:1:b:default')).toEqual({ edgeIndex: 1, branchIndex: null, isDefault: true })
     const edges = baseSpec().graph!.edges!.map((e) => ({
       from: e.from,
       to: typeof e.to === 'string' ? e.to : Array.isArray(e.to) ? e.to.map((b) => ({ when: b.when, to: b.to ?? '' })) : undefined,
@@ -66,5 +67,28 @@ describe('graphOps 画布操作（AC-P2-12）', () => {
     const ids = flow.edges.map((e) => e.id)
     expect(ids).toContain('ge:0:b:0')
     expect(ids).toContain('ge:1:s')
+  })
+})
+
+
+describe('graphOps 边类型/端点/重连（AC-P2-14）', () => {
+  it('AC-P2-14: 支持修改线条类型、起点/目标节点与拖拽重连', () => {
+    const spec = baseSpec()
+    updateEdgeType(spec, 1, 'straight')
+    expect(spec.graph?.edges?.[1]?.type).toBe('straight')
+    updateEdgeType(spec, 1, 'smoothstep')
+    expect(spec.graph?.edges?.[1]?.type).toBeUndefined()
+
+    updateEdgeTarget(spec, 0, 0, 'a')
+    const branches = (spec.graph?.edges?.[0]?.to as Array<{ to?: string }> | undefined) ?? []
+    expect(branches[0]?.to).toBe('a')
+    updateEdgeTarget(spec, 0, null, 'b', true)
+    expect(spec.graph?.edges?.[0]?.default).toBe('b')
+
+    updateEdgeSource(spec, 1, 'a')
+    expect(spec.graph?.edges?.[1]?.from).toBe('a')
+    expect(reconnectEdge(spec, 1, null, 'b', 'a')).toBe(true)
+    expect(spec.graph?.edges?.[1]).toMatchObject({ from: 'b', to: 'a' })
+    expect(reconnectEdge(spec, 1, null, 'b', 'ghost')).toBe(false)
   })
 })

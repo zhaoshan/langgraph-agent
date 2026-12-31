@@ -62,13 +62,23 @@ export const nodeKindOf = (type: string): NodeKind => (NODE_KINDS.has(type) ? (t
 export interface FlowEdgeRef {
   edgeIndex: number
   branchIndex: number | null
+  isDefault?: boolean
 }
 
-/** 从 React Flow edge id 反解出 spec.graph.edges 的下标（branchIndex=null 为普通边）。 */
+/** 从 React Flow edge id 反解出 spec.graph.edges 的下标（branchIndex=null 为普通边/默认分支）。 */
 export function parseFlowEdgeId(id: string): FlowEdgeRef | null {
-  const m = id.match(/^ge:(\d+):(s|b:(\d+))$/)
+  const m = id.match(/^ge:(\d+):(s|b:(\d+)|b:default)$/)
   if (!m) return null
+  if (m[2] === 'b:default') return { edgeIndex: Number(m[1]), branchIndex: null, isDefault: true }
   return { edgeIndex: Number(m[1]), branchIndex: m[2] === 's' ? null : Number(m[3]) }
+}
+
+export function isEntryEdgeId(id: string): boolean {
+  return id.startsWith('e:__start__:')
+}
+
+export function entryEdgeSource(id: string): string {
+  return id.split(':')[2] ?? ''
 }
 
 export function specToFlow(spec: AgentSpecLike): { nodes: Node[]; edges: Edge[] } {
@@ -89,7 +99,12 @@ export function specToFlow(spec: AgentSpecLike): { nodes: Node[]; edges: Edge[] 
   nodes.push({ id: '__end__', type: 'output', position: { x: 260 + 3 * 280, y: 0 }, data: { label: 'END', kind: 'end' } })
 
   if (spec.graph.entry) {
-    edges.push({ id: `e:__start__:${spec.graph.entry}`, source: '__start__', target: spec.graph.entry })
+    edges.push({
+      id: `e:__start__:${spec.graph.entry}`,
+      source: '__start__',
+      target: spec.graph.entry,
+      data: { flowType: 'smoothstep' },
+    })
   }
 
   spec.graph.edges.forEach((e, i) => {
@@ -100,10 +115,17 @@ export function specToFlow(spec: AgentSpecLike): { nodes: Node[]; edges: Edge[] 
           source: e.from,
           target: branch.to,
           label: branch.when,
+          data: { flowType: (e as { type?: string }).type || 'smoothstep' },
         })
       })
     } else if (typeof e.to === 'string' && e.to) {
-      edges.push({ id: `ge:${i}:s`, source: e.from, target: e.to, label: e.when })
+      edges.push({
+        id: `ge:${i}:s`,
+        source: e.from,
+        target: e.to,
+        label: e.when,
+        data: { flowType: (e as { type?: string }).type || 'smoothstep' },
+      })
     }
     if (e.default) {
       edges.push({
@@ -112,6 +134,7 @@ export function specToFlow(spec: AgentSpecLike): { nodes: Node[]; edges: Edge[] 
         target: e.default,
         label: 'default',
         animated: false,
+        data: { flowType: (e as { type?: string }).type || 'smoothstep' },
       })
     }
   })

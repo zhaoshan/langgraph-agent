@@ -8,6 +8,8 @@ export interface RegistryTool {
   config: Record<string, unknown>
   input_schema: Record<string, unknown>
   enabled: boolean
+  version?: number
+  status?: string
 }
 
 export interface KnowledgeCollection {

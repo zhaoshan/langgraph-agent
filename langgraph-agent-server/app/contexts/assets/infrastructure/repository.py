@@ -30,6 +30,27 @@ CREATE TABLE IF NOT EXISTS tools (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS tools_type_idx ON tools(type, tool_id);
+ALTER TABLE tools ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE tools ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
+CREATE TABLE IF NOT EXISTS platform_tool_versions (
+  tool_id TEXT NOT NULL REFERENCES tools(tool_id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  type TEXT NOT NULL DEFAULT 'builtin',
+  config JSONB NOT NULL DEFAULT '{}'::jsonb,
+  input_schema JSONB NOT NULL DEFAULT '{}'::jsonb,
+  timeout_seconds DOUBLE PRECISION,
+  retry JSONB,
+  consequential BOOLEAN NOT NULL DEFAULT FALSE,
+  approval_required BOOLEAN NOT NULL DEFAULT FALSE,
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tool_id, version)
+);
+INSERT INTO platform_tool_versions(tool_id, version, name, description, type, config, input_schema, timeout_seconds, retry, consequential, approval_required, created_by)
+SELECT tool_id, version, name, description, type, config, input_schema, timeout_seconds, retry, consequential, approval_required, created_by
+  FROM tools ON CONFLICT (tool_id, version) DO NOTHING;
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE TABLE IF NOT EXISTS knowledge_collections (
   collection_id TEXT PRIMARY KEY,
@@ -116,6 +137,8 @@ class AssetsRepository:
             "consequential": bool(row.get("consequential")),
             "approval_required": bool(row.get("approval_required")),
             "enabled": bool(row.get("enabled", True)),
+            "version": int(row.get("version") or 1),
+            "status": row.get("status") or "active",
             "created_by": row.get("created_by") or "",
             "created_at": to_iso(row.get("created_at")),
             "updated_at": to_iso(row.get("updated_at")),
@@ -156,31 +179,38 @@ class AssetsRepository:
         enabled: bool,
         created_by: str,
     ) -> dict[str, Any] | None:
-        row = await self._db.fetch_one(
-            """
-            INSERT INTO tools
-              (tool_id, name, description, type, config, input_schema, timeout_seconds, retry,
-               consequential, approval_required, enabled, created_by)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (tool_id) DO NOTHING
-            RETURNING *
-            """,
-            (
-                tool_id,
-                name,
-                description,
-                type,
-                Jsonb(config),
-                Jsonb(input_schema),
-                timeout_seconds,
-                Jsonb(retry) if retry is not None else None,
-                consequential,
-                approval_required,
-                enabled,
-                created_by,
-            ),
-        )
-        return self._tool(row) if row else None
+        async with self._db.connection() as conn:
+            async with conn.transaction():
+                cur = await conn.execute(
+                    """
+                    INSERT INTO tools
+                      (tool_id, name, description, type, config, input_schema, timeout_seconds, retry,
+                       consequential, approval_required, enabled, created_by, version, status)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1, 'active')
+                    ON CONFLICT (tool_id) DO NOTHING
+                    RETURNING *
+                    """,
+                    (
+                        tool_id, name, description, type, Jsonb(config), Jsonb(input_schema), timeout_seconds,
+                        Jsonb(retry) if retry is not None else None, consequential, approval_required, enabled, created_by,
+                    ),
+                )
+                row = await cur.fetchone()
+                if row is None:
+                    return None
+                await conn.execute(
+                    """
+                    INSERT INTO platform_tool_versions
+                      (tool_id, version, name, description, type, config, input_schema, timeout_seconds, retry,
+                       consequential, approval_required, created_by)
+                    VALUES (%s, 1, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        tool_id, name, description, type, Jsonb(config), Jsonb(input_schema), timeout_seconds,
+                        Jsonb(retry) if retry is not None else None, consequential, approval_required, created_by,
+                    ),
+                )
+        return self._tool(dict(row))
 
     async def update_tool(
         self,
@@ -197,32 +227,113 @@ class AssetsRepository:
         approval_required: bool,
         enabled: bool,
     ) -> dict[str, Any]:
-        row = await self._db.fetch_one(
-            """
-            UPDATE tools
-               SET name=%s, description=%s, type=%s, config=%s, input_schema=%s,
-                   timeout_seconds=%s, retry=%s, consequential=%s, approval_required=%s,
-                   enabled=%s, updated_at=now()
-             WHERE tool_id=%s
-            RETURNING *
-            """,
-            (
-                name,
-                description,
-                type,
-                Jsonb(config),
-                Jsonb(input_schema),
-                timeout_seconds,
-                Jsonb(retry) if retry is not None else None,
-                consequential,
-                approval_required,
-                enabled,
-                tool_id,
-            ),
+        existing = await self.get_tool(tool_id)
+        if existing is None:
+            raise ToolNotFoundError(f"工具不存在: {tool_id}")
+        definition_changed = any(
+            [
+                existing.get("name") != name,
+                existing.get("description") != description,
+                existing.get("type") != type,
+                (existing.get("config") or {}) != config,
+                (existing.get("input_schema") or {}) != input_schema,
+                existing.get("timeout_seconds") != timeout_seconds,
+                (existing.get("retry") or None) != (retry or None),
+                bool(existing.get("consequential")) != consequential,
+                bool(existing.get("approval_required")) != approval_required,
+            ]
         )
+        async with self._db.connection() as conn:
+            async with conn.transaction():
+                if definition_changed:
+                    cur = await conn.execute(
+                        """
+                        UPDATE tools
+                           SET name=%s, description=%s, type=%s, config=%s, input_schema=%s,
+                               timeout_seconds=%s, retry=%s, consequential=%s, approval_required=%s,
+                               enabled=%s, version=version+1, updated_at=now()
+                         WHERE tool_id=%s
+                        RETURNING *
+                        """,
+                        (
+                            name, description, type, Jsonb(config), Jsonb(input_schema), timeout_seconds,
+                            Jsonb(retry) if retry is not None else None, consequential, approval_required, enabled, tool_id,
+                        ),
+                    )
+                    row = await cur.fetchone()
+                    if row is None:
+                        raise ToolNotFoundError(f"工具不存在: {tool_id}")
+                    await conn.execute(
+                        """
+                        INSERT INTO platform_tool_versions
+                          (tool_id, version, name, description, type, config, input_schema, timeout_seconds, retry,
+                           consequential, approval_required, created_by)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, '')
+                        """,
+                        (
+                            tool_id, int(row["version"]), name, description, type, Jsonb(config), Jsonb(input_schema),
+                            timeout_seconds, Jsonb(retry) if retry is not None else None, consequential, approval_required,
+                        ),
+                    )
+                else:
+                    cur = await conn.execute(
+                        "UPDATE tools SET enabled=%s, updated_at=now() WHERE tool_id=%s RETURNING *",
+                        (enabled, tool_id),
+                    )
+                    row = await cur.fetchone()
         if row is None:
             raise ToolNotFoundError(f"工具不存在: {tool_id}")
-        return self._tool(row)
+        return self._tool(dict(row))
+
+    async def get_tool_version(self, tool_id: str, version: int | None = None) -> dict[str, Any] | None:
+        if version is None:
+            tool = await self.get_tool(tool_id)
+            if tool is None:
+                return None
+            version = int(tool.get("version") or 1)
+        row = await self._db.fetch_one(
+            "SELECT * FROM platform_tool_versions WHERE tool_id=%s AND version=%s", (tool_id, version)
+        )
+        if row is None:
+            return None
+        return {
+            "id": row["tool_id"],
+            "tool_id": row["tool_id"],
+            "version": int(row["version"]),
+            "name": row.get("name") or "",
+            "description": row.get("description") or "",
+            "type": row.get("type") or "builtin",
+            "config": row.get("config") or {},
+            "input_schema": row.get("input_schema") or {},
+            "timeout_seconds": row.get("timeout_seconds"),
+            "retry": row.get("retry"),
+            "consequential": bool(row.get("consequential")),
+            "approval_required": bool(row.get("approval_required")),
+            "created_by": row.get("created_by") or "",
+            "created_at": to_iso(row.get("created_at")),
+        }
+
+    async def list_tool_versions(self, tool_id: str) -> list[dict[str, Any]]:
+        rows = await self._db.fetch_all(
+            "SELECT * FROM platform_tool_versions WHERE tool_id=%s ORDER BY version DESC LIMIT 100", (tool_id,)
+        )
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            out.append(
+                {
+                    "tool_id": r["tool_id"],
+                    "version": int(r["version"]),
+                    "name": r.get("name") or "",
+                    "description": r.get("description") or "",
+                    "type": r.get("type") or "builtin",
+                    "timeout_seconds": r.get("timeout_seconds"),
+                    "consequential": bool(r.get("consequential")),
+                    "approval_required": bool(r.get("approval_required")),
+                    "created_by": r.get("created_by") or "",
+                    "created_at": to_iso(r.get("created_at")),
+                }
+            )
+        return out
 
     async def delete_tool(self, tool_id: str) -> bool:
         row = await self._db.fetch_one("DELETE FROM tools WHERE tool_id=%s RETURNING tool_id", (tool_id,))
@@ -396,6 +507,8 @@ class AssetsRepository:
             "auth_ref": row.get("auth_ref") or "",
             "tools_allowlist": row.get("tools_allowlist") or [],
             "enabled": bool(row.get("enabled", True)),
+            "version": int(row.get("version") or 1),
+            "status": row.get("status") or "active",
             "created_by": row.get("created_by") or "",
             "created_at": to_iso(row.get("created_at")),
             "updated_at": to_iso(row.get("updated_at")),
@@ -459,6 +572,8 @@ class AssetsRepository:
             "input_schema": row.get("input_schema") or {},
             "output_contract": row.get("output_contract") or {},
             "enabled": bool(row.get("enabled", True)),
+            "version": int(row.get("version") or 1),
+            "status": row.get("status") or "active",
             "created_by": row.get("created_by") or "",
             "created_at": to_iso(row.get("created_at")),
             "updated_at": to_iso(row.get("updated_at")),

@@ -5,13 +5,17 @@ import { JsonTextarea } from '../../../shared/ui/JsonTextarea'
 import { F, Select, Switch, TextInput, inputCls } from '../../../shared/ui/fields'
 import { GraphCanvas, NODE_KIND_STYLE } from '../graph/GraphCanvas'
 import type { AgentSpecLike, NodeKind } from '../graph/graphModel'
-import { parseFlowEdgeId } from '../graph/graphModel'
+import { entryEdgeSource, isEntryEdgeId, parseFlowEdgeId } from '../graph/graphModel'
 import {
   addNormalEdge,
+  reconnectEdge,
   removeEdgeAt,
   removeNodeById,
   setEdgeDefault,
   setEntryNode,
+  updateEdgeSource,
+  updateEdgeTarget,
+  updateEdgeType,
   updateEdgeWhen,
 } from '../graph/graphOps'
 import { getLayout, saveLayout } from '../../agents/api'
@@ -141,13 +145,15 @@ function Section({ title, defaultOpen = true, testId, children }: { title: strin
 export function EdgeBasicInfo({
   edge,
   branch,
+  isDefault,
   onDelete,
 }: {
   edge: SpecEdge
   branch?: BranchRule
+  isDefault?: boolean
   onDelete?: () => void
 }) {
-  const targetLabel = branch ? branch.to : typeof edge.to === 'string' ? edge.to : '(分支)'
+  const targetLabel = isDefault ? (edge.default ?? '') : branch ? (branch.to ?? '') : typeof edge.to === 'string' ? edge.to : '(分支)'
   const title = typeof edge.title === 'string' && edge.title.trim() ? edge.title : `${edge.from} → ${targetLabel}`
   const description = typeof edge.description === 'string' ? edge.description : ''
   return (
@@ -245,6 +251,7 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
   }
 
   useEffect(() => {
+    if (selectedNodeId === '__start__' || selectedNodeId === '__end__') return
     if (nodes.length && !nodes.some((n) => n.id === selectedNodeId)) setSelectedNodeId(nodes[0].id)
     if (!nodes.length && selectedNodeId) setSelectedNodeId('')
   }, [nodes, selectedNodeId])
@@ -266,10 +273,21 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
   }, [selectedNodeId, selectedEdgeId])
 
   const node = nodes.find((n) => n.id === selectedNodeId)
+  const entryEdgeSelected = Boolean(selectedEdgeId && isEntryEdgeId(selectedEdgeId))
+  const entryEdgeTarget = entryEdgeSelected ? entryEdgeSource(selectedEdgeId) : ''
   const edgeRef = selectedEdgeId ? parseFlowEdgeId(selectedEdgeId) : null
   const edge = edgeRef ? edges[edgeRef.edgeIndex] : undefined
   const branch = edge && edgeRef && edgeRef.branchIndex !== null && Array.isArray(edge.to) ? edge.to[edgeRef.branchIndex] : undefined
   const isEntry = node ? spec.graph?.entry === node.id : false
+  const isPseudoNode = selectedNodeId === '__start__' || selectedNodeId === '__end__'
+  const edgeFlowType = edge && typeof edge.type === 'string' && edge.type ? edge.type : 'smoothstep'
+
+  const resetNodePosition = (id: string) => {
+    const next = { ...positions }
+    delete next[id]
+    setPositions(next)
+    persistPositions(next)
+  }
 
   const updateNode = (patch: Partial<SpecNode>) => {
     update((d) => {
@@ -421,6 +439,17 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
               setPositions(next)
               persistPositions(next)
             }}
+            onReconnect={(edgeId, source, target) => {
+              if (isEntryEdgeId(edgeId)) {
+                if (source === '__start__' && nodes.some((n) => n.id === target)) {
+                  update((d) => { setEntryNode(d, target) })
+                }
+                return
+              }
+              const ref = parseFlowEdgeId(edgeId)
+              if (!ref) return
+              update((d) => { reconnectEdge(d, ref.edgeIndex, ref.branchIndex, source, target, Boolean(ref.isDefault)) })
+            }}
           />
 
           <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex items-start justify-between gap-2">
@@ -500,35 +529,140 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
       {/* 右侧属性面板（可收起；头部固定，内容区滚动） */}
       {inspectorOpen ? (
         <div className="flex w-[380px] flex-none flex-col overflow-hidden border-l border-[var(--line)] bg-[var(--bg)]" data-testid="graph-inspector">
-          {edge && edgeRef ? (
+          {entryEdgeSelected ? (
+            <>
+              <div className="flex flex-none flex-col border-b border-[var(--line)] bg-[var(--bg)] p-4" data-testid="edge-basic-info">
+                <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--surface)] p-3">
+                  <div className="text-[11px] font-medium text-[var(--muted)]">入口边详情</div>
+                  <div className="break-all text-[13px] font-semibold text-[var(--ink)]">START → {entryEdgeTarget || '（未设置）'}</div>
+                  <div className="text-[11px] text-[var(--muted)]">由 graph.entry 自动生成；拖动端点或修改目标可调整入口节点。</div>
+                </div>
+              </div>
+              <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4" data-testid="edge-inspector">
+                <Section title="入口边属性">
+                  <F label="入口节点" tip="graph.entry：START 边指向的节点">
+                    <Select
+                      testId="entry-edge-target"
+                      value={entryEdgeTarget}
+                      onChange={(v) => update((d) => { setEntryNode(d, v) })}
+                      options={nodes.map((n) => ({ value: n.id, label: n.title ? `${n.title}（${n.id}）` : n.id }))}
+                    />
+                  </F>
+                </Section>
+              </div>
+            </>
+          ) : edge && edgeRef ? (
             <>
               <EdgeBasicInfo
                 edge={edge}
                 branch={branch}
-                onDelete={() => { update((d) => removeEdgeAt(d, edgeRef.edgeIndex, edgeRef.branchIndex)); setSelectedEdgeId('') }}
+                isDefault={Boolean(edgeRef.isDefault)}
+                onDelete={() => {
+                  update((d) => {
+                    if (edgeRef.isDefault) setEdgeDefault(d, edgeRef.edgeIndex, '')
+                    else removeEdgeAt(d, edgeRef.edgeIndex, edgeRef.branchIndex)
+                  })
+                  setSelectedEdgeId('')
+                }}
               />
               <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4" data-testid="edge-inspector">
                 <div className="flex flex-col gap-3" key={`edge-${selectedEdgeId}`}>
                   <Section title="边属性">
-                    <F label="条件表达式 when" hint="留空 = 固定边" tip="安全表达式，例如 state.intent == 'account'">
-                      <TextInput
-                        testId="edge-when"
-                        mono
-                        value={branch ? (branch.when ?? '') : (edge.when ?? '')}
-                        onChange={(v) => update((d) => updateEdgeWhen(d, edgeRef.edgeIndex, edgeRef.branchIndex, v))}
-                      />
-                    </F>
-                    <F label="默认分支目标 default" tip="条件边与 Router 节点的兜底目标节点">
+                    <F label="线条类型" hint="画布中的连线样式">
                       <Select
-                        testId="edge-default"
-                        value={edge.default ?? ''}
-                        onChange={(v) => update((d) => setEdgeDefault(d, edgeRef.edgeIndex, v))}
-                        options={[{ value: '', label: '（无）' }, ...nodes.map((n) => ({ value: n.id, label: n.id }))]}
+                        testId="edge-type"
+                        value={edgeFlowType}
+                        onChange={(v) => update((d) => updateEdgeType(d, edgeRef.edgeIndex, v))}
+                        options={[
+                          { value: 'smoothstep', label: '折线曲线（smoothstep）' },
+                          { value: 'bezier', label: '贝塞尔曲线（bezier）' },
+                          { value: 'straight', label: '直线（straight）' },
+                          { value: 'step', label: '直角折线（step）' },
+                        ]}
                       />
                     </F>
+                    <div className="grid grid-cols-2 gap-2">
+                      <F label="起点节点" hint="拖动端点或下拉调整方向">
+                        <Select
+                          testId="edge-source"
+                          value={edge.from}
+                          onChange={(v) => update((d) => updateEdgeSource(d, edgeRef.edgeIndex, v))}
+                          options={nodes.map((n) => ({ value: n.id, label: n.title ? `${n.title}（${n.id}）` : n.id }))}
+                        />
+                      </F>
+                      <F label={edgeRef.isDefault ? '默认分支目标' : '目标节点'} hint="拖动端点或下拉调整方向">
+                        <Select
+                          testId="edge-target"
+                          value={edgeRef.isDefault ? (edge.default ?? '') : branch ? (branch.to ?? '') : typeof edge.to === 'string' ? edge.to : ''}
+                          onChange={(v) => update((d) => updateEdgeTarget(d, edgeRef.edgeIndex, edgeRef.branchIndex, v, Boolean(edgeRef.isDefault)))}
+                          options={[
+                            ...(edgeRef.isDefault || branch || typeof edge.to === 'string' ? [] : [{ value: '', label: '（分支）' }]),
+                            ...nodes.map((n) => ({ value: n.id, label: n.title ? `${n.title}（${n.id}）` : n.id })),
+                          ]}
+                        />
+                      </F>
+                    </div>
+                    {!edgeRef.isDefault ? (
+                      <F label="条件表达式 when" hint="留空 = 固定边" tip="安全表达式，例如 state.intent == 'account'">
+                        <TextInput
+                          testId="edge-when"
+                          mono
+                          value={branch ? (branch.when ?? '') : (edge.when ?? '')}
+                          onChange={(v) => update((d) => updateEdgeWhen(d, edgeRef.edgeIndex, edgeRef.branchIndex, v))}
+                        />
+                      </F>
+                    ) : null}
+                    {!edgeRef.isDefault && (branch || edge.default) ? (
+                      <F label="默认分支目标 default" tip="条件边与 Router 节点的兜底目标节点">
+                        <Select
+                          testId="edge-default"
+                          value={edge.default ?? ''}
+                          onChange={(v) => update((d) => setEdgeDefault(d, edgeRef.edgeIndex, v))}
+                          options={[{ value: '', label: '（无）' }, ...nodes.map((n) => ({ value: n.id, label: n.id }))]}
+                        />
+                      </F>
+                    ) : null}
                   </Section>
                   {edgesJson}
                 </div>
+              </div>
+            </>
+          ) : isPseudoNode ? (
+            <>
+              <div className="flex flex-none flex-col border-b border-[var(--line)] bg-[var(--bg)] p-4" data-testid="node-basic-info">
+                <div className="flex w-full flex-col gap-2.5 rounded-lg border border-[var(--line)] bg-[var(--surface)] p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-[var(--muted)]">{selectedNodeId === '__start__' ? '虚拟起点' : '虚拟终点'}</span>
+                    <button data-testid="reset-pseudo-position" className="text-[12px] text-[var(--primary)] hover:underline" onClick={() => resetNodePosition(selectedNodeId)}>重置位置</button>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[13px] font-semibold text-[var(--ink)]">{selectedNodeId === '__start__' ? 'START' : 'END'}</span>
+                    <span className="rounded border px-1.5 py-0.5 text-[11px]" style={{ borderColor: NODE_KIND_STYLE[selectedNodeId === '__start__' ? 'start' : 'end'].border, background: NODE_KIND_STYLE[selectedNodeId === '__start__' ? 'start' : 'end'].bg, color: NODE_KIND_STYLE[selectedNodeId === '__start__' ? 'start' : 'end'].color }}>{selectedNodeId}</span>
+                  </div>
+                  <div className="text-[12px] leading-relaxed text-[var(--ink-2)]">
+                    {selectedNodeId === '__start__'
+                      ? '画布虚拟起点，可拖动调整位置；其出边由 graph.entry 决定，可在入口边检查器或下方选择入口节点。'
+                      : '画布虚拟终点，可拖动/选中/重置位置；用于展示流程收束位置，不参与 AgentSpec 校验与执行。'}
+                  </div>
+                </div>
+              </div>
+              <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4" data-testid="pseudo-node-inspector">
+                {selectedNodeId === '__start__' ? (
+                  <Section title="入口设置">
+                    <F label="入口节点" hint="graph.entry">
+                      <Select
+                        testId="pseudo-entry-target"
+                        value={spec.graph?.entry ?? ''}
+                        onChange={(v) => update((d) => { setEntryNode(d, v) })}
+                        options={[{ value: '', label: '（未设置）' }, ...nodes.map((n) => ({ value: n.id, label: n.title ? `${n.title}（${n.id}）` : n.id }))]}
+                      />
+                    </F>
+                  </Section>
+                ) : (
+                  <Section title="终点说明">
+                    <div className="text-[12px] text-[var(--ink-2)]">节点执行到结束节点（type=end）后流程终止；END 节点仅用于可视化占位，可自由拖动并保存布局位置。</div>
+                  </Section>
+                )}
               </div>
             </>
           ) : node ? (

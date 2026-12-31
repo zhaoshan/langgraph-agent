@@ -8,6 +8,7 @@ from typing import Any
 from app.boundary.publish_lock import PublishLock
 from app.boundary.runtime_client import RuntimeClient
 from app.config import Settings, get_settings
+from app.contexts.assets.application.contracts import ToolCatalogFacade
 from app.contexts.assets.application.knowledge_service import KnowledgeService
 from app.contexts.assets.application.resource_service import ResourceRegistryService
 from app.contexts.assets.application.service import ToolRegistryService
@@ -42,6 +43,7 @@ class ServerContainer:
     model_catalog: ModelCatalogService
     assets_repo: AssetsRepository
     tool_registry: ToolRegistryService
+    tool_catalog: ToolCatalogFacade
     knowledge: KnowledgeService
     resource_registry: ResourceRegistryService
 
@@ -63,6 +65,7 @@ async def startup(app: Any) -> None:
     assets_repo = AssetsRepository(db)
     await assets_repo.ensure_schema()
     tool_registry = ToolRegistryService(repo=assets_repo)
+    tool_catalog = ToolCatalogFacade(tool_registry)
     embedding_provider = build_embedding_provider(settings)
     knowledge = KnowledgeService(repo=assets_repo, embedding=embedding_provider)
     resource_registry = ResourceRegistryService(repo=assets_repo)
@@ -78,7 +81,7 @@ async def startup(app: Any) -> None:
     publish_lock = PublishLock(
         settings.redis_url, ttl_seconds=settings.publish_lock_ttl_seconds, key_prefix=settings.redis_key_prefix
     )
-    authoring = AuthoringService(repo=authoring_repo, runtime=runtime_client, lock=publish_lock)
+    authoring = AuthoringService(repo=authoring_repo, runtime=runtime_client, lock=publish_lock, tool_catalog=tool_catalog)
     catalog = AuthoringCatalogFacade(authoring)
     execution = ExecutionService(runtime=runtime_client, repo=execution_repo, catalog=catalog)
     eval_service = EvalService(repo=eval_repo)
@@ -98,6 +101,7 @@ async def startup(app: Any) -> None:
         model_catalog=model_catalog,
         assets_repo=assets_repo,
         tool_registry=tool_registry,
+        tool_catalog=tool_catalog,
         knowledge=knowledge,
         resource_registry=resource_registry,
     )

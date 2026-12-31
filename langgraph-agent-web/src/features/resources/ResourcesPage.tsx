@@ -140,6 +140,7 @@ function ToolsPanel({ onError }: { onError: (s: string) => void }) {
           <div key={t.id} className="flex items-center gap-3 rounded-lg border border-[var(--line)] p-3 text-[12px]">
             <span className="font-mono font-medium">{t.id}</span>
             <span className="rounded bg-[var(--bg)] px-1.5 py-0.5 text-[11px] text-[var(--muted)]">{t.type}</span>
+            {t.version ? <span className="font-mono text-[11px] text-[var(--muted)]">v{t.version}</span> : null}
             <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--muted)]">{JSON.stringify(t.config)}</span>
             <button data-testid={`tool-delete-${t.id}`} className="text-rose-600" onClick={() => void deleteRegistryTool(t.id).then(reload).catch((e) => onError(errText(e)))}>删除</button>
           </div>

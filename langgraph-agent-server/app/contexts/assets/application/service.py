@@ -126,3 +126,10 @@ class ToolRegistryService:
         if existing is None:
             raise ToolNotFoundError(f"工具不存在: {tool_id}")
         return await self._repo.delete_tool(tool_id)
+
+    async def resolve_tool(self, tool_id: str, version: int | None = None) -> dict[str, Any] | None:
+        return await self._repo.get_tool_version(tool_id, version)
+
+    async def list_tool_versions(self, tool_id: str) -> list[dict[str, Any]]:
+        await self.get_tool(tool_id)
+        return await self._repo.list_tool_versions(tool_id)

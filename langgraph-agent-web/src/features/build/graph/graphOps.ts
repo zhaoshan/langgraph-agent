@@ -90,3 +90,59 @@ export function removeNodeById(spec: AgentSpecDoc, nodeId: string): void {
     .map((e) => (e.default === nodeId ? { ...e, default: undefined } : e))
   if (graph.entry === nodeId) graph.entry = graph.nodes[0]?.id ?? ''
 }
+
+
+/** 更新条件分支/普通边目标节点（isDefault 时更新 default）。 */
+export function updateEdgeTarget(
+  spec: AgentSpecDoc,
+  edgeIndex: number,
+  branchIndex: number | null,
+  target: string,
+  isDefault = false,
+): void {
+  const graph = ensureGraph(spec)
+  const edge = graph.edges?.[edgeIndex]
+  if (!edge || !target) return
+  if (isDefault) {
+    edge.default = target
+    return
+  }
+  if (branchIndex !== null && Array.isArray(edge.to)) {
+    edge.to = edge.to.map((b, idx) => (idx === branchIndex ? { ...b, to: target } : b))
+  } else {
+    edge.to = target
+  }
+}
+
+/** 更新边的起点（条件分支共享同一条 edge，改 from 会影响该 edge 的所有分支）。 */
+export function updateEdgeSource(spec: AgentSpecDoc, edgeIndex: number, source: string): void {
+  const graph = ensureGraph(spec)
+  const edge = graph.edges?.[edgeIndex]
+  if (!edge || !source || !nodeExists(spec, source)) return
+  edge.from = source
+}
+
+/** 更新线条显示类型（smoothstep / bezier / straight / step）。 */
+export function updateEdgeType(spec: AgentSpecDoc, edgeIndex: number, type: string): void {
+  const graph = ensureGraph(spec)
+  const edge = graph.edges?.[edgeIndex]
+  if (!edge) return
+  if (!type || type === 'smoothstep') delete edge.type
+  else edge.type = type
+}
+
+/** 拖拽连线端点重连：更新 source/target。 */
+export function reconnectEdge(
+  spec: AgentSpecDoc,
+  edgeIndex: number,
+  branchIndex: number | null,
+  source: string,
+  target: string,
+  isDefault = false,
+): boolean {
+  if (!source || !target || source === target) return false
+  if (!nodeExists(spec, source) || !nodeExists(spec, target)) return false
+  updateEdgeSource(spec, edgeIndex, source)
+  updateEdgeTarget(spec, edgeIndex, branchIndex, target, isDefault)
+  return true
+}
