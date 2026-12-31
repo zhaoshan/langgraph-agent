@@ -82,12 +82,16 @@ class CompileContext:
         tool_runner: Any,
         retriever_port: Any,
         edges: list[EdgeDef],
+        store: Any = None,
+        checkpointer: Any = None,
     ) -> None:
         self.spec = spec
         self.model_factory = model_factory
         self.tool_runner = tool_runner
         self.retriever_port = retriever_port
         self.edges = edges
+        self.store = store
+        self.checkpointer = checkpointer
         self._tool_cache: dict[str, Any] = {}
 
     # ---- 模型
@@ -199,6 +203,8 @@ class LangGraphSpecCompiler:
             tool_runner=tool_runner,
             retriever_port=retriever_port,
             edges=graph_def.edges,
+            store=store,
+            checkpointer=checkpointer,
         )
         state_schema = build_state_schema(spec)
         context_schema = build_context_schema(spec)

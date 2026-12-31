@@ -98,7 +98,7 @@ def test_invalid_spec_findings__AC_P1_02() -> None:
     # 5) 提示词引用不存在 + 不支持节点类型
     bad = copy.deepcopy(base)
     bad["graph"]["nodes"][2]["prompt"] = "p_missing"
-    bad["graph"]["nodes"].append({"id": "deep", "type": "deep_agent", "title": "未支持"})
+    bad["graph"]["nodes"].append({"id": "unknown", "type": "unsupported_node", "title": "未支持"})
     res = compile_dict(bad)
     assert res.ok is False
     codes = {f.code for f in res.errors}
