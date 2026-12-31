@@ -1,13 +1,102 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 
+import type { AgentSpecDoc, BranchRule, SpecEdge, SpecNode, SupportedModel } from '../../../shared/api/types'
 import { JsonTextarea } from '../../../shared/ui/JsonTextarea'
-import type { AgentSpecDoc, SpecEdge, SpecNode } from '../../../shared/api/types'
-import { GraphCanvas } from '../graph/GraphCanvas'
-import type { AgentSpecLike } from '../graph/graphModel'
+import { F, Select, TextInput, inputCls } from '../../../shared/ui/fields'
+import { GraphCanvas, NODE_KIND_STYLE } from '../graph/GraphCanvas'
+import type { AgentSpecLike, NodeKind } from '../graph/graphModel'
+import { parseFlowEdgeId } from '../graph/graphModel'
+import {
+  addNormalEdge,
+  removeEdgeAt,
+  removeNodeById,
+  setEdgeDefault,
+  setEntryNode,
+  updateEdgeWhen,
+} from '../graph/graphOps'
+import { listSupportedModels } from '../../platform'
 import type { ModuleProps } from './types'
 
-const inputCls = 'rounded-md border border-[var(--line)] bg-white px-2 py-1 text-[12px]'
 const NODE_TYPES = ['agent', 'llm', 'router', 'condition', 'human', 'tool', 'template', 'handoff', 'retrieval', 'subgraph', 'end']
+
+const DEFAULT_HUMAN_RESPONSE_SCHEMA = {
+  type: 'object',
+  required: ['approved'],
+  properties: {
+    approved: { type: 'boolean', title: '是否批准' },
+    note: { type: 'string', title: '备注' },
+  },
+}
+
+const PROMPT_NODE_TYPES = new Set(['agent', 'llm', 'router'])
+
+function ToolMultiSelect({
+  value,
+  options,
+  onChange,
+}: {
+  value: string[]
+  options: Array<{ id: string; type?: string }>
+  onChange: (next: string[]) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [open])
+
+  const ids = [...new Set([...options.map((o) => o.id), ...value])]
+  const toggle = (id: string) => {
+    onChange(value.includes(id) ? value.filter((v) => v !== id) : [...value, id])
+  }
+
+  return (
+    <div ref={ref} className="relative" data-testid="tool-multiselect">
+      <button
+        type="button"
+        data-testid="tool-multiselect-trigger"
+        className={`${inputCls} flex min-h-[32px] w-full items-center justify-between gap-2 px-2.5 py-1 text-left`}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+          {value.length ? (
+            value.map((id) => (
+              <span key={id} className="rounded bg-[var(--primary-weak)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--primary)]">{id}</span>
+            ))
+          ) : (
+            <span className="text-[12px] text-[var(--muted)]">选择工具（可多选）</span>
+          )}
+        </span>
+        <span className="flex-none text-[11px] text-[var(--muted)]">{open ? '▴' : '▾'}</span>
+      </button>
+      {open ? (
+        <div className="absolute z-30 mt-1 max-h-56 w-full overflow-y-auto rounded-md border border-[var(--line-strong)] bg-[var(--surface)] p-1 shadow-lg" data-testid="tool-multiselect-menu">
+          {ids.length === 0 ? (
+            <div className="px-2 py-1.5 text-[12px] text-[var(--muted)]">暂无可用工具，请先在「工具」模块添加</div>
+          ) : (
+            ids.map((id) => {
+              const t = options.find((o) => o.id === id)
+              const checked = value.includes(id)
+              return (
+                <label key={id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-[12px] hover:bg-[var(--bg)]">
+                  <input data-testid={`tool-option-${id}`} type="checkbox" checked={checked} onChange={() => toggle(id)} />
+                  <span className="min-w-0 flex-1 truncate font-mono">{id}</span>
+                  {t?.type && t.type !== 'builtin' ? <span className="flex-none text-[10px] text-[var(--muted)]">{t.type}</span> : null}
+                </label>
+              )
+            })
+          )}
+        </div>
+      ) : null}
+    </div>
+  )
+}
 
 function toSpecLike(spec: AgentSpecDoc): AgentSpecLike {
   const nodes = spec.graph?.nodes ?? []
@@ -15,7 +104,7 @@ function toSpecLike(spec: AgentSpecDoc): AgentSpecLike {
   return {
     graph: {
       entry: spec.graph?.entry ?? '',
-      nodes: nodes.map((n) => ({ id: n.id, type: n.type, title: n.title })),
+      nodes: nodes.map((n) => ({ id: n.id, type: n.type, title: n.title, description: n.description })),
       edges: edges.map((e) => ({
         from: e.from,
         to: typeof e.to === 'string' ? e.to : Array.isArray(e.to) ? e.to.map((b) => ({ when: b.when, to: b.to ?? '' })) : undefined,
@@ -26,36 +115,119 @@ function toSpecLike(spec: AgentSpecDoc): AgentSpecLike {
   }
 }
 
-function edgeText(e: SpecEdge): string {
-  if (Array.isArray(e.to)) {
-    return e.to.map((b) => `${b.when || '*'}-${b.to}`).join(' | ')
-  }
-  return `${e.from} → ${e.to ?? ''}${e.when ? ` (${e.when})` : ''}`
+/** 右侧属性面板的可折叠分组。 */
+function Section({ title, defaultOpen = true, testId, children }: { title: string; defaultOpen?: boolean; testId?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(defaultOpen)
+  return (
+    <section className="rounded-lg border border-[var(--line)] bg-[var(--surface)]">
+      <button
+        type="button"
+        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-[12px] font-semibold text-[var(--ink)] hover:bg-[var(--bg)]"
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span>{title}</span>
+        <span className="text-[11px] font-normal text-[var(--muted)]">{open ? '收起 ⌄' : '展开 ›'}</span>
+      </button>
+      {open ? (
+        <div className="flex flex-col gap-3 border-t border-[var(--line)] p-3" data-testid={testId}>
+          {children}
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
+export function EdgeBasicInfo({
+  edge,
+  branch,
+  onDelete,
+}: {
+  edge: SpecEdge
+  branch?: BranchRule
+  onDelete?: () => void
+}) {
+  const targetLabel = branch ? branch.to : typeof edge.to === 'string' ? edge.to : '(分支)'
+  const title = typeof edge.title === 'string' && edge.title.trim() ? edge.title : `${edge.from} → ${targetLabel}`
+  const description = typeof edge.description === 'string' ? edge.description : ''
+  return (
+    <div className="flex flex-none flex-col border-b border-[var(--line)] bg-[var(--bg)] p-4" data-testid="edge-basic-info">
+      <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--surface)] p-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[11px] font-medium text-[var(--muted)]">边详情</div>
+            <div className="mt-0.5 break-all text-[13px] font-semibold text-[var(--ink)]">{title}</div>
+          </div>
+          {onDelete ? (
+            <button className="flex-none text-[12px] text-rose-600 hover:underline" onClick={onDelete}>
+              删除{branch ? '分支' : '边'}
+            </button>
+          ) : null}
+        </div>
+        {description ? (
+          <div className="text-[12px] leading-relaxed text-[var(--ink-2)]">{description}</div>
+        ) : (
+          <div className="font-mono text-[11px] text-[var(--muted)]">{edge.from} → {targetLabel}</div>
+        )}
+      </div>
+    </div>
+  )
 }
 
 export default function GraphModule({ spec, update }: ModuleProps) {
   const nodes = spec.graph?.nodes ?? []
   const edges = spec.graph?.edges ?? []
-  const [selectedId, setSelectedId] = useState(nodes[0]?.id ?? '')
+  const [selectedNodeId, setSelectedNodeId] = useState(nodes[0]?.id ?? '')
+  const [selectedEdgeId, setSelectedEdgeId] = useState('')
+  const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>({})
   const [newNode, setNewNode] = useState({ id: '', type: 'template', title: '' })
-  const [newEdge, setNewEdge] = useState({ from: '', to: '' })
+  const [addNodeOpen, setAddNodeOpen] = useState(false)
+  const [inspectorOpen, setInspectorOpen] = useState(true)
+  const [addEdgeTarget, setAddEdgeTarget] = useState('')
+  const [confirmDeleteNode, setConfirmDeleteNode] = useState(false)
+  const [modelCatalog, setModelCatalog] = useState<SupportedModel[]>([])
 
   useEffect(() => {
-    if (nodes.length && !nodes.some((n) => n.id === selectedId)) setSelectedId(nodes[0].id)
-  }, [nodes, selectedId])
+    let alive = true
+    void listSupportedModels()
+      .then((res) => {
+        if (alive) setModelCatalog((res.models ?? []).filter((m) => m.enabled !== false))
+      })
+      .catch(() => {
+        /* 模型目录不可用时仅展示已有 models 键 */
+      })
+    return () => { alive = false }
+  }, [])
 
-  const node = nodes.find((n) => n.id === selectedId)
+  useEffect(() => {
+    if (nodes.length && !nodes.some((n) => n.id === selectedNodeId)) setSelectedNodeId(nodes[0].id)
+    if (!nodes.length && selectedNodeId) setSelectedNodeId('')
+  }, [nodes, selectedNodeId])
 
-  const setGraph = (mutator: (g: NonNullable<AgentSpecDoc['graph']>) => void) => {
-    update((d) => {
-      d.graph = d.graph ?? { entry: '', nodes: [], edges: [] }
-      mutator(d.graph)
-    })
-  }
+  // 自动选择默认目标节点，避免「添加边」一直处于禁用态；目标不合法时回退到第一个候选。
+  useEffect(() => {
+    const candidates = nodes.filter((n) => n.id !== selectedNodeId)
+    if (!candidates.length) {
+      if (addEdgeTarget) setAddEdgeTarget('')
+      return
+    }
+    if (!addEdgeTarget || !candidates.some((n) => n.id === addEdgeTarget)) {
+      setAddEdgeTarget(candidates[0].id)
+    }
+  }, [nodes, selectedNodeId, addEdgeTarget])
+
+  useEffect(() => {
+    setConfirmDeleteNode(false)
+  }, [selectedNodeId, selectedEdgeId])
+
+  const node = nodes.find((n) => n.id === selectedNodeId)
+  const edgeRef = selectedEdgeId ? parseFlowEdgeId(selectedEdgeId) : null
+  const edge = edgeRef ? edges[edgeRef.edgeIndex] : undefined
+  const branch = edge && edgeRef && edgeRef.branchIndex !== null && Array.isArray(edge.to) ? edge.to[edgeRef.branchIndex] : undefined
+  const isEntry = node ? spec.graph?.entry === node.id : false
 
   const updateNode = (patch: Partial<SpecNode>) => {
-    setGraph((g) => {
-      const target = (g.nodes ?? []).find((n) => n.id === selectedId)
+    update((d) => {
+      const target = (d.graph?.nodes ?? []).find((n) => n.id === selectedNodeId)
       if (target) Object.assign(target, patch)
     })
   }
@@ -63,159 +235,489 @@ export default function GraphModule({ spec, update }: ModuleProps) {
   const addNode = () => {
     const id = newNode.id.trim()
     if (!id || nodes.some((n) => n.id === id)) return
-    setGraph((g) => {
-      g.nodes = [...(g.nodes ?? []), { id, type: newNode.type || 'template', title: newNode.title || id }]
-      if (!g.entry) g.entry = id
+    update((d) => {
+      d.graph = d.graph ?? { entry: '', nodes: [], edges: [] }
+      const nodeType = newNode.type || 'template'
+      d.graph.nodes = [
+        ...(d.graph.nodes ?? []),
+        {
+          id,
+          type: nodeType,
+          title: newNode.title || id,
+          ...(nodeType === 'human' ? { response_schema: structuredClone(DEFAULT_HUMAN_RESPONSE_SCHEMA) } : {}),
+        },
+      ]
+      if (!d.graph.entry) d.graph.entry = id
     })
-    setSelectedId(id)
+    setSelectedNodeId(id)
+    setSelectedEdgeId('')
+    setAddEdgeTarget('')
     setNewNode({ id: '', type: 'template', title: '' })
+    setAddNodeOpen(false)
+    setInspectorOpen(true)
   }
 
-  const removeNode = (id: string) => {
-    setGraph((g) => {
-      g.nodes = (g.nodes ?? []).filter((n) => n.id !== id)
-      g.edges = (g.edges ?? [])
-        .filter((e) => e.from !== id)
-        .map((e) => {
-          if (typeof e.to === 'string') return e.to === id ? null : e
-          if (Array.isArray(e.to)) {
-            const kept = e.to.filter((b) => b.to !== id)
-            return kept.length ? { ...e, to: kept } : null
-          }
-          return e
-        })
-        .filter((e): e is SpecEdge => e !== null)
-      if (g.entry === id) g.entry = g.nodes[0]?.id ?? ''
-    })
-    if (selectedId === id) setSelectedId('')
+  const addEdgeFromNode = () => {
+    if (!node || !addEdgeTarget) return
+    const existingIdx = edges.findIndex((e) => e.from === node.id && e.to === addEdgeTarget && !e.when)
+    if (existingIdx >= 0) {
+      // 边已存在：直接定位到该边进行编辑
+      setSelectedEdgeId(`ge:${existingIdx}:s`)
+      return
+    }
+    const newIndex = edges.length
+    update((d) => { addNormalEdge(d, node.id, addEdgeTarget) })
+    setSelectedEdgeId(`ge:${newIndex}:s`)
   }
 
-  const addEdge = () => {
-    if (!newEdge.from || !newEdge.to) return
-    setGraph((g) => {
-      g.edges = [...(g.edges ?? []), { from: newEdge.from, to: newEdge.to }]
-    })
-    setNewEdge({ from: '', to: '' })
+  const deleteNode = () => {
+    if (!node) return
+    update((d) => removeNodeById(d, node.id))
+    setSelectedNodeId('')
+    setConfirmDeleteNode(false)
   }
+
+  const catalogModelPatch = (m: SupportedModel): Record<string, unknown> => {
+    const patch: Record<string, unknown> = {
+      provider: m.provider,
+      name: m.name,
+      temperature: m.default_temperature,
+      max_tokens: m.default_max_tokens,
+    }
+    if (m.base_url) patch.base_url = m.base_url
+    if (m.secret_ref) patch.secret_ref = m.secret_ref
+    return patch
+  }
+
+  /** 节点模型选择：已有组键直接引用；选择系统模型时自动复用/创建 spec.models 键并绑定。 */
+  const selectNodeModel = (value: string) => {
+    if (!value.startsWith('catalog:')) {
+      updateNode({ model: value || null })
+      return
+    }
+    const catalogId = value.slice('catalog:'.length)
+    const m = modelCatalog.find((item) => item.id === catalogId)
+    if (!m) return
+    const matchKey = Object.entries(spec.models ?? {}).find(([, cfg]) => (
+      cfg.provider === m.provider &&
+      cfg.name === m.name &&
+      (cfg.base_url ?? '') === (m.base_url ?? '') &&
+      (cfg.secret_ref ?? '') === (m.secret_ref ?? '')
+    ))?.[0]
+    update((d) => {
+      d.models = d.models ?? {}
+      let key = matchKey
+      if (!key) {
+        const base = (m.name.split('/').pop() || m.id).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'model'
+        let candidate = base
+        let n = 2
+        while (d.models[candidate]) {
+          candidate = `${base}_${n}`
+          n += 1
+        }
+        key = candidate
+        d.models[candidate] = catalogModelPatch(m)
+      }
+      const target = (d.graph?.nodes ?? []).find((n) => n.id === selectedNodeId)
+      if (target) target.model = key ?? null
+    })
+  }
+
+  const setRouterRules = (mutator: (rules: BranchRule[]) => BranchRule[]) => {
+    if (!node) return
+    update((d) => {
+      const target = (d.graph?.nodes ?? []).find((n) => n.id === node.id)
+      if (target) target.rules = mutator(structuredClone(target.rules ?? []))
+    })
+  }
+
+  const selectNode = (id: string) => {
+    setSelectedNodeId(id)
+    setSelectedEdgeId('')
+    setAddEdgeTarget('')
+    setInspectorOpen(true)
+  }
+
+  const selectEdge = (id: string) => {
+    setSelectedEdgeId(id)
+    setInspectorOpen(true)
+  }
+
+  const edgesJson = (
+    <Section title="高级：直接编辑 edges JSON" defaultOpen={false}>
+      <JsonTextarea
+        testId="edges-json"
+        value={edges}
+        onChange={(v) => update((d) => { d.graph = d.graph ?? { entry: '', nodes: [], edges: [] }; d.graph.edges = Array.isArray(v) ? (v as SpecEdge[]) : [] })}
+        rows={8}
+      />
+    </Section>
+  )
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex gap-4">
-        <div className="min-w-0 flex-1">
-          <GraphCanvas spec={toSpecLike(spec)} />
-        </div>
-        <div className="w-64 flex-none rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3">
-          <div className="mb-2 text-[13px] font-semibold">节点</div>
-          <div className="mb-2 flex flex-col gap-1">
-            {nodes.map((n) => (
+    <div className="flex min-h-0 flex-1 overflow-hidden">
+      {/* 画布（画布内提供新建节点与属性面板收起入口） */}
+      <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg)] p-3">
+        <div className="relative min-h-0 flex-1">
+          <GraphCanvas
+            spec={toSpecLike(spec)}
+            selectedNodeId={selectedNodeId}
+            selectedEdgeId={selectedEdgeId}
+            positions={positions}
+            onSelectNode={(id) => selectNode(id)}
+            onSelectEdge={(id) => selectEdge(id)}
+            onConnect={(source, target) => {
+              update((d) => { addNormalEdge(d, source, target) })
+              setSelectedEdgeId('')
+            }}
+            onNodeDragStop={(id, pos) => setPositions((prev) => ({ ...prev, [id]: pos }))}
+          />
+
+          <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex items-start justify-between gap-2">
+            <div className="pointer-events-auto flex flex-col items-start gap-1.5">
               <button
-                key={n.id}
-                className={`flex items-center justify-between rounded-md px-2 py-1 text-left text-[12px] ${n.id === selectedId ? 'bg-indigo-50 text-indigo-700' : 'hover:bg-slate-100'}`}
-                onClick={() => setSelectedId(n.id)}
+                data-testid="open-add-node"
+                className="flex h-[30px] items-center gap-1 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-2.5 text-[12px] font-medium text-[var(--ink-2)] shadow-sm hover:bg-[var(--bg)]"
+                onClick={() => setAddNodeOpen((v) => !v)}
               >
-                <span className="truncate">{n.title || n.id}</span>
-                <span className="ml-1 flex-none text-[10px] text-[var(--muted)]">{n.type}</span>
+                ＋ 新建节点
               </button>
-            ))}
-          </div>
-          <div className="flex flex-col gap-1 border-t border-[var(--line)] pt-2">
-            <input className={inputCls} placeholder="节点 id" value={newNode.id} onChange={(e) => setNewNode({ ...newNode, id: e.target.value })} />
-            <select className={inputCls} value={newNode.type} onChange={(e) => setNewNode({ ...newNode, type: e.target.value })}>
-              {NODE_TYPES.map((t) => (
-                <option key={t} value={t}>{t}</option>
-              ))}
-            </select>
-            <input className={inputCls} placeholder="标题" value={newNode.title} onChange={(e) => setNewNode({ ...newNode, title: e.target.value })} />
-            <button className="rounded-md bg-indigo-600 px-2 py-1 text-[12px] text-white disabled:opacity-50" disabled={!newNode.id.trim() || nodes.some((n) => n.id === newNode.id.trim())} onClick={addNode}>
-              添加节点
-            </button>
+              {addNodeOpen ? (
+                <div className="flex w-[228px] flex-col gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 shadow-lg" data-testid="canvas-add-node-form">
+                  <div className="text-[12px] font-semibold text-[var(--ink)]">新建节点</div>
+                  <input
+                    className={`${inputCls} h-[30px] text-[12px]`}
+                    placeholder="节点 id"
+                    value={newNode.id}
+                    onChange={(e) => setNewNode({ ...newNode, id: e.target.value })}
+                  />
+                  <select className={`${inputCls} h-[30px] text-[12px]`} value={newNode.type} onChange={(e) => setNewNode({ ...newNode, type: e.target.value })}>
+                    {NODE_TYPES.map((t) => (
+                      <option key={t} value={t}>{t}</option>
+                    ))}
+                  </select>
+                  <input
+                    className={`${inputCls} h-[30px] text-[12px]`}
+                    placeholder="标题（可选）"
+                    value={newNode.title}
+                    onChange={(e) => setNewNode({ ...newNode, title: e.target.value })}
+                  />
+                  <div className="flex items-center justify-end gap-1.5">
+                    <button
+                      className="h-[28px] rounded-md border border-[var(--line-strong)] px-2 text-[12px] text-[var(--ink-2)]"
+                      onClick={() => { setAddNodeOpen(false); setNewNode({ id: '', type: 'template', title: '' }) }}
+                    >
+                      取消
+                    </button>
+                    <button
+                      data-testid="canvas-add-node-submit"
+                      className="h-[28px] rounded-md bg-[var(--primary)] px-2.5 text-[12px] font-medium text-white disabled:opacity-50"
+                      disabled={!newNode.id.trim() || nodes.some((n) => n.id === newNode.id.trim())}
+                      onClick={addNode}
+                    >
+                      添加节点
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+            <div className="pointer-events-auto flex items-center gap-1.5">
+              <span className="hidden rounded-md bg-[var(--surface)]/90 px-2 py-1 text-[11px] text-[var(--muted)] shadow-sm md:inline">
+                拖拽连接点创建边 · 点击节点可添加边
+              </span>
+              <button
+                data-testid="toggle-inspector"
+                className="flex h-[30px] items-center rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-2.5 text-[12px] font-medium text-[var(--ink-2)] shadow-sm hover:bg-[var(--bg)]"
+                onClick={() => setInspectorOpen((v) => !v)}
+              >
+                {inspectorOpen ? '收起属性面板 ›' : '‹ 展开属性面板'}
+              </button>
+            </div>
           </div>
         </div>
       </div>
 
-      {node ? (
-        <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <div className="text-[13px] font-semibold">节点检查器：<span className="font-mono">{node.id}</span></div>
-            <button className="text-[12px] text-rose-600" onClick={() => removeNode(node.id)}>删除节点</button>
-          </div>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            <label className="flex flex-col gap-1 text-[12px] text-[var(--ink-2)]">
-              类型
-              <select className={inputCls} value={node.type} onChange={(e) => updateNode({ type: e.target.value })}>
-                {NODE_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-[12px] text-[var(--ink-2)]">
-              标题
-              <input className={inputCls} value={node.title ?? ''} onChange={(e) => updateNode({ title: e.target.value })} />
-            </label>
-            <label className="flex flex-col gap-1 text-[12px] text-[var(--ink-2)]">
-              模型
-              <select className={inputCls} value={node.model ?? ''} onChange={(e) => updateNode({ model: e.target.value || null })}>
-                <option value="">（无）</option>
-                {Object.keys(spec.models ?? {}).map((m) => <option key={m} value={m}>{m}</option>)}
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-[12px] text-[var(--ink-2)]">
-              提示词
-              <select className={inputCls} value={node.prompt ?? ''} onChange={(e) => updateNode({ prompt: e.target.value || null })}>
-                <option value="">（无）</option>
-                {Object.keys(spec.prompts ?? {}).map((p) => <option key={p} value={p}>{p}</option>)}
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-[12px] text-[var(--ink-2)]">
-              工具（逗号分隔）
-              <input className={inputCls} value={(node.tools ?? []).join(', ')} onChange={(e) => updateNode({ tools: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) })} />
-            </label>
-            <label className="flex flex-col gap-1 text-[12px] text-[var(--ink-2)]">
-              默认分支 / 路由默认（节点 id）
-              <input className={inputCls} value={node.default ?? ''} onChange={(e) => updateNode({ default: e.target.value || null })} />
-            </label>
-            <label className="flex flex-col gap-1 text-[12px] text-[var(--ink-2)]">
-              max_iterations
-              <input className={inputCls} type="number" value={node.max_iterations ?? ''} onChange={(e) => updateNode({ max_iterations: e.target.value === '' ? null : Number(e.target.value) })} />
-            </label>
-            <label className="flex flex-col gap-1 text-[12px] text-[var(--ink-2)]">
-              timeout_seconds
-              <input className={inputCls} type="number" value={node.timeout_seconds ?? ''} onChange={(e) => updateNode({ timeout_seconds: e.target.value === '' ? null : Number(e.target.value) })} />
-            </label>
-            <label className="flex flex-col gap-1 text-[12px] text-[var(--ink-2)]">
-              template / prompt_template
-              <textarea className={inputCls} rows={2} value={node.template ?? node.prompt_template ?? ''} onChange={(e) => updateNode(node.type === 'template' ? { template: e.target.value } : { prompt_template: e.target.value })} />
-            </label>
-            <div className="flex flex-col gap-1 text-[12px] text-[var(--ink-2)] md:col-span-3">
-              response_schema（human 节点 JSON）
-              <JsonTextarea value={node.response_schema ?? {}} onChange={(v) => updateNode({ response_schema: (v as Record<string, unknown>) ?? null })} rows={4} />
-            </div>
-          </div>
+      {/* 右侧属性面板（可收起；头部固定，内容区滚动） */}
+      {inspectorOpen ? (
+        <div className="flex w-[380px] flex-none flex-col overflow-hidden border-l border-[var(--line)] bg-[var(--bg)]" data-testid="graph-inspector">
+          {edge && edgeRef ? (
+            <>
+              <EdgeBasicInfo
+                edge={edge}
+                branch={branch}
+                onDelete={() => { update((d) => removeEdgeAt(d, edgeRef.edgeIndex, edgeRef.branchIndex)); setSelectedEdgeId('') }}
+              />
+              <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4" data-testid="edge-inspector">
+                <div className="flex flex-col gap-3" key={`edge-${selectedEdgeId}`}>
+                  <Section title="边属性">
+                    <F label="条件表达式 when" hint="留空 = 固定边" tip="安全表达式，例如 state.intent == 'account'">
+                      <TextInput
+                        testId="edge-when"
+                        mono
+                        value={branch ? (branch.when ?? '') : (edge.when ?? '')}
+                        onChange={(v) => update((d) => updateEdgeWhen(d, edgeRef.edgeIndex, edgeRef.branchIndex, v))}
+                      />
+                    </F>
+                    <F label="默认分支目标 default" tip="条件边与 Router 节点的兜底目标节点">
+                      <Select
+                        testId="edge-default"
+                        value={edge.default ?? ''}
+                        onChange={(v) => update((d) => setEdgeDefault(d, edgeRef.edgeIndex, v))}
+                        options={[{ value: '', label: '（无）' }, ...nodes.map((n) => ({ value: n.id, label: n.id }))]}
+                      />
+                    </F>
+                  </Section>
+                  {edgesJson}
+                </div>
+              </div>
+            </>
+          ) : node ? (
+            <>
+              {/* 顶部固定区：节点基本信息 + 标题 + 入口提示/删除 + 添加边 */}
+              <div className="flex flex-none border-b border-[var(--line)] bg-[var(--bg)] p-4" data-testid="node-basic-info">
+                <div className="flex w-full flex-col gap-2.5 rounded-lg border border-[var(--line)] bg-[var(--surface)] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-[var(--muted)]">节点信息</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      data-testid="set-entry"
+                      className="rounded-md border border-amber-300 bg-[var(--warning-weak)] px-2 py-0.5 text-[11px] font-medium text-[var(--warning)] disabled:opacity-80"
+                      disabled={isEntry}
+                      onClick={() => update((d) => setEntryNode(d, node.id))}
+                    >
+                      {isEntry ? '当前入口节点' : '设为入口节点'}
+                    </button>
+                    <button
+                      data-testid="delete-node"
+                      className="text-[12px] text-rose-600 hover:underline"
+                      onClick={() => setConfirmDeleteNode(true)}
+                    >
+                      删除节点
+                    </button>
+                  </div>
+                </div>
+                {confirmDeleteNode ? (
+                  <div className="flex items-center justify-between gap-2 rounded-md border border-rose-200 bg-rose-50 px-2 py-1.5 text-[12px] text-rose-700">
+                    <span>确认删除节点 <span className="font-mono">{node.id}</span>？相关边也会移除。</span>
+                    <span className="flex flex-none items-center gap-2">
+                      <button data-testid="confirm-delete-node" className="font-medium hover:underline" onClick={deleteNode}>确认</button>
+                      <button className="text-[var(--ink-2)] hover:underline" onClick={() => setConfirmDeleteNode(false)}>取消</button>
+                    </span>
+                  </div>
+                ) : null}
+                <F
+                  label="节点标题"
+                  labelExtra={
+                    <>
+                      <span className="truncate font-mono text-[11px] font-normal text-[var(--ink-2)]">(ID:{node.id})</span>
+                      <span
+                        className="flex-none rounded border px-1.5 py-0.5 text-[11px] font-normal"
+                        style={{
+                          borderColor: NODE_KIND_STYLE[node.type as NodeKind]?.border ?? NODE_KIND_STYLE.agent.border,
+                          background: NODE_KIND_STYLE[node.type as NodeKind]?.bg ?? NODE_KIND_STYLE.agent.bg,
+                          color: NODE_KIND_STYLE[node.type as NodeKind]?.color ?? NODE_KIND_STYLE.agent.color,
+                        }}
+                      >
+                        {node.type}
+                      </span>
+                    </>
+                  }
+                >
+                  <TextInput value={node.title ?? ''} placeholder={node.id} onChange={(v) => updateNode({ title: v })} />
+                </F>
+                <div className="flex flex-col gap-1.5 border-t border-[var(--line)] pt-2">
+                  <div className="text-[11px] font-medium text-[var(--ink-2)]">从该节点添加边</div>
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      data-testid="add-edge-target"
+                      className={`${inputCls} h-[30px] min-w-0 flex-1 text-[12px]`}
+                      value={addEdgeTarget}
+                      disabled={nodes.filter((n) => n.id !== node.id).length === 0}
+                      onChange={(e) => setAddEdgeTarget(e.target.value)}
+                    >
+                      {nodes.filter((n) => n.id !== node.id).length === 0 ? <option value="">无可连接节点</option> : null}
+                      {nodes.filter((n) => n.id !== node.id).map((n) => (
+                        <option key={n.id} value={n.id}>{n.title ? `${n.title}（${n.id}）` : n.id}</option>
+                      ))}
+                    </select>
+                    <button
+                      data-testid="add-edge-from-node"
+                      className="h-[30px] flex-none rounded-md bg-[var(--primary)] px-2.5 text-[12px] font-medium text-white disabled:opacity-50"
+                      disabled={!addEdgeTarget}
+                      onClick={addEdgeFromNode}
+                    >
+                      添加边
+                    </button>
+                  </div>
+                  {nodes.filter((n) => n.id !== node.id).length === 0 ? (
+                    <div className="text-[11px] text-[var(--muted)]">请先在画布中新建其他节点，再添加边。</div>
+                  ) : null}
+                </div>
+                </div>
+              </div>
+
+              {/* 滚动内容区：分组属性 */}
+              <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4" data-testid="node-inspector">
+                <div className="flex flex-col gap-3" key={`node-${node.id}`}>
+                  <Section title="核心配置">
+                    <div className="grid grid-cols-2 gap-3">
+                      <F label="类型" full>
+                        <Select value={node.type} onChange={(v) => updateNode({ type: v })} options={NODE_TYPES.map((t) => ({ value: t, label: t }))} />
+                      </F>
+                      {PROMPT_NODE_TYPES.has(node.type) ? (
+                        <>
+                          <F label="模型" hint="引用 models 键名；或直接选择系统模型自动创建/复用键">
+                            <Select
+                              testId="node-model-select"
+                              value={node.model ?? ''}
+                              onChange={selectNodeModel}
+                              options={[
+                                { value: '', label: '（无）' },
+                                ...Object.keys(spec.models ?? {}).map((m) => ({ value: m, label: m })),
+                                ...modelCatalog.map((m) => ({
+                                  value: `catalog:${m.id}`,
+                                  label: `系统模型：${m.label}（${m.provider}/${m.name}）`,
+                                })),
+                              ]}
+                            />
+                          </F>
+                          <F label="提示词引用（prompt）" hint="引用 prompts 库键名" tip="引用「系统提示 & 模板」中的提示词；llm/agent 作为系统提示，router 作为路由指令；支持 {{var}} 插值">
+                            <Select
+                              value={node.prompt ?? ''}
+                              onChange={(v) => updateNode({ prompt: v || null })}
+                              options={[{ value: '', label: '（无）' }, ...Object.keys(spec.prompts ?? {}).map((p) => ({ value: p, label: p }))]}
+                            />
+                          </F>
+                        </>
+                      ) : null}
+                      <F label="工具" hint="下拉多选；仅 agent / tool 节点生效" full>
+                        <ToolMultiSelect
+                          value={node.tools ?? []}
+                          options={(spec.tools ?? []).map((t) => ({ id: t.id, type: t.type }))}
+                          onChange={(next) => updateNode({ tools: next })}
+                        />
+                      </F>
+                    </div>
+                  </Section>
+
+                  {node.type === 'human' ? (
+                    <Section title="模板与输出">
+                      <F label="人工确认提示（prompt_template）" hint="human 节点 interrupt 时展示的提示文本，支持 {{var}}">
+                        <TextInput
+                          rows={3}
+                          mono
+                          value={node.prompt_template ?? ''}
+                          onChange={(v) => updateNode({ prompt_template: v })}
+                        />
+                      </F>
+                      <F label="人工响应 Schema（response_schema）" hint="仅 human 节点使用；审批表单据此渲染">
+                        {node.response_schema == null ? (
+                          <div className="flex items-center justify-between gap-2 rounded-md border border-amber-200 bg-[var(--warning-weak)] px-2 py-1.5 text-[11px] text-[var(--warning)]">
+                            <span>未配置时以下为默认预设，修改后才会写入 spec。</span>
+                            <button
+                              type="button"
+                              data-testid="fill-default-response-schema"
+                              className="flex-none font-medium hover:underline"
+                              onClick={() => updateNode({ response_schema: structuredClone(DEFAULT_HUMAN_RESPONSE_SCHEMA) })}
+                            >
+                              填入默认审批 Schema
+                            </button>
+                          </div>
+                        ) : null}
+                        <JsonTextarea
+                          value={node.response_schema ?? DEFAULT_HUMAN_RESPONSE_SCHEMA}
+                          onChange={(v) => updateNode({ response_schema: (v as Record<string, unknown>) ?? null })}
+                          rows={5}
+                        />
+                      </F>
+                    </Section>
+                  ) : null}
+
+                  {node.type === 'template' ? (
+                    <Section title="模板与输出">
+                      <F label="输出模板（template）" hint="template 节点直接输出的文本，支持 {{var}}">
+                        <TextInput
+                          rows={3}
+                          mono
+                          value={node.template ?? ''}
+                          onChange={(v) => updateNode({ template: v })}
+                        />
+                      </F>
+                    </Section>
+                  ) : null}
+
+                  <Section title="高级参数" defaultOpen={false}>
+                    <div className="grid grid-cols-2 gap-3">
+                      <F label="默认分支" hint="节点 id（default）">
+                        <TextInput value={node.default ?? ''} onChange={(v) => updateNode({ default: v || null })} />
+                      </F>
+                      <F label="最大迭代次数" hint="max_iterations">
+                        <TextInput type="number" value={String(node.max_iterations ?? '')} onChange={(v) => updateNode({ max_iterations: v === '' ? null : Number(v) })} />
+                      </F>
+                      <F label="超时时间（秒）" hint="timeout_seconds">
+                        <TextInput type="number" value={String(node.timeout_seconds ?? '')} onChange={(v) => updateNode({ timeout_seconds: v === '' ? null : Number(v) })} />
+                      </F>
+                    </div>
+                  </Section>
+
+                  {node.type === 'router' ? (
+                    <Section title="路由规则（Router）" testId="router-rules-editor">
+                      <div className="flex items-center justify-between">
+                        <F label="默认分支" hint="未命中任何规则时">
+                          <Select
+                            value={node.default ?? ''}
+                            onChange={(v) => updateNode({ default: v || null })}
+                            options={[{ value: '', label: '（未设置）' }, ...nodes.map((n) => ({ value: n.id, label: n.id }))]}
+                          />
+                        </F>
+                        <button
+                          className="mt-5 flex-none rounded-md bg-[var(--primary)] px-2 py-1 text-[12px] font-medium text-white"
+                          onClick={() => setRouterRules((rules) => [...rules, { when: '', to: nodes[0]?.id ?? '', priority: 0 }])}
+                        >
+                          添加规则
+                        </button>
+                      </div>
+                      <div className="flex flex-col gap-2">
+                        {(node.rules ?? []).map((rule, i) => (
+                          <div key={i} className="flex flex-col gap-2 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-2">
+                            <div className="flex items-center justify-between text-[11px] text-[var(--muted)]">
+                              <span>规则 #{i + 1}</span>
+                              <button className="text-[12px] text-rose-600" onClick={() => setRouterRules((rules) => rules.filter((_, idx) => idx !== i))}>删除</button>
+                            </div>
+                            <TextInput
+                              placeholder="when（自然语言规则）"
+                              value={rule.when ?? ''}
+                              onChange={(v) => setRouterRules((rules) => rules.map((r, idx) => (idx === i ? { ...r, when: v } : r)))}
+                            />
+                            <div className="grid grid-cols-[1fr_76px] gap-2">
+                              <Select
+                                value={rule.to ?? ''}
+                                onChange={(v) => setRouterRules((rules) => rules.map((r, idx) => (idx === i ? { ...r, to: v } : r)))}
+                                options={[{ value: '', label: '目标节点' }, ...nodes.map((n) => ({ value: n.id, label: n.id }))]}
+                              />
+                              <TextInput
+                                type="number"
+                                placeholder="优先级"
+                                value={String(rule.priority ?? 0)}
+                                onChange={(v) => setRouterRules((rules) => rules.map((r, idx) => (idx === i ? { ...r, priority: Number(v) } : r)))}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                        {!(node.rules ?? []).length ? <div className="text-[12px] text-[var(--muted)]">暂无规则：未命中时走默认分支</div> : null}
+                      </div>
+                    </Section>
+                  ) : null}
+
+                  {edgesJson}
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="p-4 text-[12px] text-[var(--muted)]">在画布中选择节点或边进行编辑。</div>
+          )}
         </div>
       ) : null}
-
-      <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4">
-        <div className="mb-2 flex items-center gap-3">
-          <span className="text-[13px] font-semibold">入口节点</span>
-          <select className={inputCls} value={spec.graph?.entry ?? ''} onChange={(e) => setGraph((g) => { g.entry = e.target.value })}>
-            <option value="">（未设置）</option>
-            {nodes.map((n) => <option key={n.id} value={n.id}>{n.id}</option>)}
-          </select>
-        </div>
-        <div className="mb-2 text-[13px] font-semibold">边（条件分支可用下方 JSON 编辑）</div>
-        <div className="mb-2 flex flex-col gap-1">
-          {edges.map((e, i) => (
-            <div key={i} className="flex items-center justify-between rounded-md bg-slate-50 px-2 py-1 text-[12px]">
-              <span className="truncate font-mono">{edgeText(e)}</span>
-              <button className="text-rose-600" onClick={() => setGraph((g) => { g.edges = (g.edges ?? []).filter((_, idx) => idx !== i) })}>删除</button>
-            </div>
-          ))}
-        </div>
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <input className={inputCls} placeholder="from" value={newEdge.from} onChange={(e) => setNewEdge({ ...newEdge, from: e.target.value })} />
-          <input className={inputCls} placeholder="to" value={newEdge.to} onChange={(e) => setNewEdge({ ...newEdge, to: e.target.value })} />
-          <button className="rounded-md bg-indigo-600 px-2 py-1 text-[12px] text-white disabled:opacity-50" disabled={!newEdge.from || !newEdge.to} onClick={addEdge}>添加普通边</button>
-        </div>
-        <JsonTextarea testId="edges-json" value={edges} onChange={(v) => setGraph((g) => { g.edges = Array.isArray(v) ? (v as SpecEdge[]) : [] })} rows={6} />
-      </div>
     </div>
   )
 }

@@ -1,8 +1,8 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
-import { GraphCanvas } from './GraphCanvas'
-import { specToFlow, type AgentSpecLike } from './graphModel'
+import { GraphCanvas, NODE_KIND_STYLE } from './GraphCanvas'
+import { nodeKindOf, specToFlow, type AgentSpecLike } from './graphModel'
 
 const SPEC: AgentSpecLike = {
   graph: {
@@ -43,5 +43,30 @@ describe('GraphCanvas', () => {
   it('AC-P0-06: 渲染画布容器与 React Flow 控件', () => {
     render(<GraphCanvas spec={SPEC} />)
     expect(screen.getByTestId('graph-canvas')).toBeInTheDocument()
+  })
+})
+
+describe('节点类型配色', () => {
+  it('AC-P2-12: human / handoff 等不同节点类型使用独立配色并渲染图例', () => {
+    expect(nodeKindOf('human')).toBe('human')
+    expect(nodeKindOf('handoff')).toBe('handoff')
+    expect(nodeKindOf('condition')).toBe('condition')
+    expect(NODE_KIND_STYLE.human.border).not.toBe(NODE_KIND_STYLE.handoff.border)
+    const borders = Object.values(NODE_KIND_STYLE).map((s) => s.border)
+    expect(new Set(borders).size).toBe(borders.length)
+
+    const spec: AgentSpecLike = {
+      graph: {
+        entry: 'approval',
+        nodes: [
+          { id: 'approval', type: 'human', title: '退款审批' },
+          { id: 'transfer', type: 'handoff', title: '转人工' },
+        ],
+        edges: [],
+      },
+    }
+    render(<GraphCanvas spec={spec} />)
+    expect(screen.getByTestId('graph-legend')).toHaveTextContent('人工审批')
+    expect(screen.getByTestId('graph-legend')).toHaveTextContent('转人工')
   })
 })

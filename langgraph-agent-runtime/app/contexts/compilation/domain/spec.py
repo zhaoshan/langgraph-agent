@@ -29,6 +29,8 @@ class ModelConfig(_Base):
     name: str = "gpt-4.1-mini"
     temperature: float = 0.2
     max_tokens: int | None = 2048
+    base_url: str = ""
+    secret_ref: str = ""
     fallbacks: list[dict[str, Any]] = Field(default_factory=list)
 
 

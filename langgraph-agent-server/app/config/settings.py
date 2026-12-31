@@ -74,6 +74,12 @@ class Settings(BaseSettings):
     # 发布锁 TTL（秒）
     publish_lock_ttl_seconds: int = 30
 
+    # 系统支持模型目录种子（JSON 数组；首次启动目录为空时写入；空则使用内置默认目录）
+    supported_models_seed: str = Field(
+        default="",
+        validation_alias=AliasChoices("SUPPORTED_MODELS_SEED", "SUPPORTED_MODELS_SEED_JSON"),
+    )
+
 
 @lru_cache
 def get_settings() -> Settings:

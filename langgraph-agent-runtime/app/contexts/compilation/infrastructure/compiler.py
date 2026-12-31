@@ -38,6 +38,7 @@ _PY_TYPES: dict[str, Any] = {
 CORE_CHANNELS: list[ChannelDef] = [
     ChannelDef(name="messages", type="messages", reducer="add_messages"),
     ChannelDef(name="_route", type="string"),
+    ChannelDef(name="intent", type="string"),
     ChannelDef(name="approval", type="dict", reducer="merge"),
     ChannelDef(name="handoff", type="dict", reducer="merge"),
     ChannelDef(name="tool_results", type="list", reducer="append"),

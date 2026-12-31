@@ -25,21 +25,53 @@ export type AgentSpecLike = {
   }
 }
 
-export type NodeKind = 'start' | 'agent' | 'router' | 'human' | 'retrieval' | 'tool' | 'end'
+export type NodeKind =
+  | 'start'
+  | 'agent'
+  | 'llm'
+  | 'router'
+  | 'condition'
+  | 'human'
+  | 'handoff'
+  | 'tool'
+  | 'template'
+  | 'retrieval'
+  | 'subgraph'
+  | 'end'
 
-const kindOf = (type: string): NodeKind => {
-  if (type === 'router' || type === 'condition') return 'router'
-  if (type === 'human' || type === 'handoff') return 'human'
-  if (type === 'agent' || type === 'llm') return 'agent'
-  if (type === 'retrieval') return 'retrieval'
-  if (type === 'tool') return 'tool'
-  return 'agent'
-}
+const NODE_KINDS: ReadonlySet<string> = new Set([
+  'agent',
+  'llm',
+  'router',
+  'condition',
+  'human',
+  'handoff',
+  'tool',
+  'template',
+  'retrieval',
+  'subgraph',
+  'end',
+])
+
+/** 节点 type → 展示种类（每种节点类型独立配色，不再把 handoff 合并到 human）。 */
+export const nodeKindOf = (type: string): NodeKind => (NODE_KINDS.has(type) ? (type as NodeKind) : 'agent')
 
 /** AgentSpec.graph → React Flow nodes/edges（纯函数，便于单测与复用）。 */
+export interface FlowEdgeRef {
+  edgeIndex: number
+  branchIndex: number | null
+}
+
+/** 从 React Flow edge id 反解出 spec.graph.edges 的下标（branchIndex=null 为普通边）。 */
+export function parseFlowEdgeId(id: string): FlowEdgeRef | null {
+  const m = id.match(/^ge:(\d+):(s|b:(\d+))$/)
+  if (!m) return null
+  return { edgeIndex: Number(m[1]), branchIndex: m[2] === 's' ? null : Number(m[3]) }
+}
+
 export function specToFlow(spec: AgentSpecLike): { nodes: Node[]; edges: Edge[] } {
   const nodes: Node[] = [
-    { id: '__start__', type: 'input', position: { x: 0, y: 0 }, data: { label: 'START' } },
+    { id: '__start__', type: 'input', position: { x: 0, y: 0 }, data: { label: 'START', kind: 'start' } },
   ]
   const edges: Edge[] = []
   const col = (i: number) => ({ x: 260 + (i % 3) * 280, y: Math.floor(i / 3) * 160 })
@@ -49,28 +81,36 @@ export function specToFlow(spec: AgentSpecLike): { nodes: Node[]; edges: Edge[] 
       id: n.id,
       type: 'default',
       position: col(i),
-      data: { label: n.title || n.id, kind: kindOf(n.type) },
+      data: { label: n.title || n.id, kind: nodeKindOf(n.type) },
     })
   })
-  nodes.push({ id: '__end__', type: 'output', position: { x: 260 + 3 * 280, y: 0 }, data: { label: 'END' } })
+  nodes.push({ id: '__end__', type: 'output', position: { x: 260 + 3 * 280, y: 0 }, data: { label: 'END', kind: 'end' } })
 
-  edges.push({ id: `e:__start__:${spec.graph.entry}`, source: '__start__', target: spec.graph.entry })
+  if (spec.graph.entry) {
+    edges.push({ id: `e:__start__:${spec.graph.entry}`, source: '__start__', target: spec.graph.entry })
+  }
 
   spec.graph.edges.forEach((e, i) => {
     if (Array.isArray(e.to)) {
       e.to.forEach((branch, j) => {
         edges.push({
-          id: `e:${e.from}:${branch.to}:${i}:${j}`,
+          id: `ge:${i}:b:${j}`,
           source: e.from,
           target: branch.to,
           label: branch.when,
         })
       })
-      return
+    } else if (typeof e.to === 'string' && e.to) {
+      edges.push({ id: `ge:${i}:s`, source: e.from, target: e.to, label: e.when })
     }
-    const target = (typeof e.to === 'string' ? e.to : undefined) ?? e.default
-    if (target) {
-      edges.push({ id: `e:${e.from}:${target}:${i}`, source: e.from, target, label: e.when })
+    if (e.default) {
+      edges.push({
+        id: `ge:${i}:b:default`,
+        source: e.from,
+        target: e.default,
+        label: 'default',
+        animated: false,
+      })
     }
   })
   return { nodes, edges }

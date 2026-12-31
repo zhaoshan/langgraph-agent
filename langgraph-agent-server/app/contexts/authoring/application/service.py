@@ -50,7 +50,12 @@ def _next_version(versions: list[SpecRecord]) -> str:
     return f"{major}.{minor}.{patch + 1}"
 
 
+def _env_ref(name: str) -> str:
+    return "env:" + name
+
+
 def _minimal_spec(agent_id: str, name: str, description: str, tags: list[str]) -> dict[str, Any]:
+    """空白创建时的默认预设：可编译的最小图 + 系统提示/开场白 + 核心状态通道。"""
     return {
         "schema_version": "1.0",
         "agent": {
@@ -60,10 +65,66 @@ def _minimal_spec(agent_id: str, name: str, description: str, tags: list[str]) -
             "tags": tags,
             "default_language": "zh-CN",
         },
-        "models": {"default": {"provider": "openai", "name": "gpt-4.1-mini", "temperature": 0.2, "max_tokens": 2048}},
-        "prompts": {},
-        "state": {"channels": [{"name": "messages", "type": "messages", "reducer": "add_messages"}]},
-        "graph": {"entry": "", "recursion_limit": 25, "nodes": [], "edges": []},
+        "models": {
+            "default": {
+                "provider": "deepseek",
+                "name": "deepseek-flash",
+                "temperature": 0.2,
+                "max_tokens": 4096,
+                "base_url": "https://api.deepseek.com",
+                "secret_ref": _env_ref("LLM_DEEPSEEK_API_KEY"),
+            },
+            "fast": {
+                "provider": "deepseek",
+                "name": "deepseek-flash",
+                "temperature": 0,
+                "max_tokens": 4096,
+                "base_url": "https://api.deepseek.com",
+                "secret_ref": _env_ref("LLM_DEEPSEEK_API_KEY"),
+            },
+        },
+        "prompts": {
+            "p_system": {
+                "name": "系统提示",
+                "template": "你是 {{agent_name}} 的智能助手。请基于对话上下文准确、简洁地回答用户问题；不确定时明确说明，不要编造。用户语言：{{locale}}。",
+                "variables": ["agent_name", "locale"],
+            },
+            "p_greeting": {
+                "name": "开场白",
+                "template": "您好，我是 {{agent_name}}，请问有什么可以帮您？",
+                "variables": ["agent_name"],
+            },
+        },
+        "state": {
+            "channels": [
+                {"name": "messages", "type": "messages", "reducer": "add_messages", "description": "对话历史"},
+                {"name": "intent", "type": "string", "description": "路由结果（router/condition 写入）"},
+                {"name": "_route", "type": "string", "description": "内部路由提示（router/condition 写入）"},
+                {"name": "approval", "type": "object", "reducer": "merge", "default": {}, "description": "人工审批结果（human 节点写入）"},
+                {"name": "handoff", "type": "object", "reducer": "merge", "default": {}, "description": "转人工信息（handoff 节点写入）"},
+                {"name": "tool_results", "type": "list", "reducer": "append", "default": [], "description": "工具执行结果（tool 节点写入）"},
+                {"name": "retrieved_docs", "type": "list", "reducer": "replace", "default": [], "description": "检索证据（retrieval 节点写入）"},
+            ],
+            "context_schema": {
+                "fields": [
+                    {"name": "tenant_id", "type": "string"},
+                    {"name": "user_id", "type": "string"},
+                    {"name": "channel", "type": "string"},
+                    {"name": "locale", "type": "string", "default": "zh-CN"},
+                    {"name": "request_id", "type": "string"},
+                ]
+            },
+        },
+        "graph": {
+            "entry": "reply",
+            "recursion_limit": 25,
+            "nodes": [
+                {"id": "reply", "type": "llm", "title": "默认回复", "model": "default", "prompt": "p_system"},
+                {"id": "finish", "type": "end", "title": "结束"},
+            ],
+            "edges": [{"from": "reply", "to": "finish"}],
+        },
+        "tools": [],
         "runtime": {"durability": "async", "recursion_limit": 25, "run_timeout_seconds": 120, "max_concurrency": 4},
     }
 

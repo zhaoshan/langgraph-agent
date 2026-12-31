@@ -21,7 +21,24 @@ export interface ModelCfg {
   name?: string
   temperature?: number
   max_tokens?: number
+  base_url?: string
+  secret_ref?: string
   [key: string]: unknown
+}
+
+export interface SupportedModel {
+  id: string
+  provider: string
+  name: string
+  label: string
+  description?: string
+  default_temperature: number
+  default_max_tokens: number
+  enabled: boolean
+  base_url?: string
+  secret_ref?: string
+  created_at?: string
+  updated_at?: string
 }
 
 export interface PromptCfg {

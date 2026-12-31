@@ -5,10 +5,17 @@
   --bg: #f7f8fa;
   --surface: #ffffff;
   --line: #e3e6ec;
+  --line-strong: #d1d5db;
   --ink: #1f2430;
   --ink-2: #5a6272;
   --muted: #8b93a4;
   --primary: #4f46e5;
+  --primary-weak: #eef2ff;
+  --primary-line: #c7d2fe;
+  --warning: #b45309;
+  --warning-weak: #fffbeb;
+  --danger: #dc2626;
+  --success: #047857;
 }
 
 html,
@@ -19,4 +26,8 @@ body,
   background: var(--bg);
   color: var(--ink);
   font-family: ui-sans-serif, system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }

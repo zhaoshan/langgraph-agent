@@ -13,6 +13,8 @@ from app.contexts.authoring.application.service import AuthoringService
 from app.contexts.authoring.infrastructure.repository import AuthoringRepository
 from app.contexts.execution.application.service import ExecutionService
 from app.contexts.execution.infrastructure.repository import ExecutionRepository
+from app.contexts.platform.application.service import ModelCatalogService
+from app.contexts.platform.infrastructure.repository import PlatformRepository
 from app.contexts.quality.application.service import EvalService
 from app.contexts.quality.infrastructure.repository import EvalRepository
 from app.databases.pg import PgDatabase
@@ -31,6 +33,8 @@ class ServerContainer:
     execution: ExecutionService
     eval_repo: EvalRepository
     eval_service: EvalService
+    platform_repo: PlatformRepository
+    model_catalog: ModelCatalogService
 
 
 async def startup(app: Any) -> None:
@@ -45,6 +49,10 @@ async def startup(app: Any) -> None:
     await execution_repo.ensure_schema()
     eval_repo = EvalRepository(db)
     await eval_repo.ensure_schema()
+    platform_repo = PlatformRepository(db)
+    await platform_repo.ensure_schema()
+    model_catalog = ModelCatalogService(repo=platform_repo)
+    await model_catalog.ensure_seed(settings.supported_models_seed)
 
     runtime_client = RuntimeClient(
         settings.runtime_base_url,
@@ -71,6 +79,8 @@ async def startup(app: Any) -> None:
         execution=execution,
         eval_repo=eval_repo,
         eval_service=eval_service,
+        platform_repo=platform_repo,
+        model_catalog=model_catalog,
     )
     log_info("bootstrap", "server started", runtime=settings.runtime_base_url, auth_mode=settings.auth_mode)
 

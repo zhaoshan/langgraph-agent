@@ -124,3 +124,13 @@ def test_condition_expression_evaluator() -> None:
     assert validate_condition_syntax("1 == = 2") is not None
     kws = extract_keywords("用户明确要求转人工或投诉")
     assert "人工" in kws and "投诉" in kws
+
+
+def test_compiler_core_channels_presets__AC_P1_01() -> None:
+    from app.contexts.compilation.domain.spec import AgentSpec as SpecModel
+    from app.contexts.compilation.infrastructure.compiler import CORE_CHANNELS, build_state_schema
+
+    names = {c.name for c in CORE_CHANNELS}
+    assert {"messages", "intent", "_route", "approval", "handoff", "tool_results", "retrieved_docs"} <= names
+    schema = build_state_schema(SpecModel.model_validate(load_spec()))
+    assert "intent" in schema.__annotations__
