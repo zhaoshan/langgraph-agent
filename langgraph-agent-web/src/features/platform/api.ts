@@ -37,7 +37,26 @@ export interface ToolRefInfo {
   update_available: boolean
 }
 
+export interface McpServerSummary {
+  id: string
+  name: string
+  transport: string
+  url: string
+  auth_ref?: string
+  enabled?: boolean
+}
+
+export interface SkillSummary {
+  id: string
+  name: string
+  description?: string
+  mode: string
+  enabled?: boolean
+}
+
 export const listPlatformTools = () => apiGet<{ tools: PlatformTool[] }>('/tools')
+export const listMcpServers = () => apiGet<{ mcp_servers: McpServerSummary[] }>('/mcp-servers')
+export const listSkills = () => apiGet<{ skills: SkillSummary[] }>('/skills')
 export const listBuiltinTools = () => apiGet<{ tools: BuiltinTool[] }>('/tools/builtin')
 export const resolveAgentTools = (agentId: string) =>
   apiPost<{ agent_id: string; spec: AgentSpecDoc; findings: Finding[]; tool_refs: ToolRefInfo[]; spec_hash: string }>(

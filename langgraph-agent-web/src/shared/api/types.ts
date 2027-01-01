@@ -93,6 +93,8 @@ export interface SpecEdge {
   to?: string | BranchRule[]
   when?: string
   default?: string
+  /** 线条类型（bezier 为默认；smoothstep / straight / step） */
+  type?: string
   [key: string]: unknown
 }
 
@@ -120,9 +122,14 @@ export interface AgentSpecDoc {
   models?: Record<string, ModelCfg>
   prompts?: Record<string, PromptCfg>
   state?: { channels?: StateChannel[]; context_schema?: Record<string, unknown>; [key: string]: unknown }
-  graph?: { entry?: string; recursion_limit?: number | null; nodes?: SpecNode[]; edges?: SpecEdge[]; [key: string]: unknown }
+  graph?: { entry?: string; entry_edge_type?: string; recursion_limit?: number | null; nodes?: SpecNode[]; edges?: SpecEdge[]; [key: string]: unknown }
   tools?: ToolDef[]
   middleware?: Array<{ type: string; [key: string]: unknown }>
+  retrievers?: Array<Record<string, unknown>>
+  memory?: Record<string, unknown>
+  interrupts?: Record<string, unknown>
+  guardrails?: Record<string, unknown>
+  metadata?: Record<string, unknown>
   runtime?: { durability?: string; recursion_limit?: number | null; run_timeout_seconds?: number; max_concurrency?: number; [key: string]: unknown }
   [key: string]: unknown
 }

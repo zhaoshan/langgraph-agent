@@ -24,7 +24,7 @@ export function F({
   return (
     <div className={`flex flex-col gap-1.5 ${full ? 'col-span-full' : ''}`}>
       <div className="flex items-center gap-1">
-        <label className="flex-none text-[13px] font-medium text-[var(--ink-2)]">{label}</label>
+        <label className="flex-none text-[14px] font-medium text-[var(--ink-2)]">{label}</label>
         {labelExtra ? <span className="flex min-w-0 items-center gap-1.5">{labelExtra}</span> : null}
         {tips.length ? (
           <span className="relative inline-flex">
@@ -33,7 +33,7 @@ export function F({
               aria-label={`${label} 说明`}
               aria-expanded={open}
               data-testid={`field-tip-${label}`}
-              className="flex h-[14px] w-[14px] items-center justify-center rounded-full border border-[var(--line-strong)] bg-[var(--surface)] text-[10px] font-semibold leading-none text-[var(--muted)] hover:border-[var(--primary)] hover:text-[var(--primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-weak)]"
+              className="flex h-[14px] w-[14px] items-center justify-center rounded-full border border-[var(--line-strong)] bg-[var(--surface)] text-[11px] font-semibold leading-none text-[var(--muted)] hover:border-[var(--primary)] hover:text-[var(--primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-weak)]"
               onMouseEnter={() => setHovered(true)}
               onMouseLeave={() => setHovered(false)}
               onFocus={() => setHovered(true)}
@@ -46,7 +46,7 @@ export function F({
             {open ? (
               <span
                 role="tooltip"
-                className="pointer-events-none absolute top-[calc(100%+6px)] left-0 z-50 w-60 whitespace-normal rounded-md border border-[var(--line)] bg-[var(--surface)] px-2.5 py-2 text-[11px] font-normal leading-relaxed text-[var(--ink-2)] shadow-lg"
+                className="pointer-events-none absolute top-[calc(100%+6px)] left-0 z-50 w-60 whitespace-normal rounded-md border border-[var(--line)] bg-[var(--surface)] px-2.5 py-2 text-[12px] font-normal leading-relaxed text-[var(--ink-2)] shadow-lg"
               >
                 {tips.map((t) => (
                   <span key={t} className="block text-[var(--muted)]">{t}</span>
@@ -62,7 +62,7 @@ export function F({
 }
 
 export const inputCls =
-  'h-[32px] rounded-md border border-[var(--line-strong)] bg-white px-2.5 text-[13px] text-[var(--ink)] outline-none focus:border-[var(--primary)] focus:shadow-[0_0_0_3px_var(--primary-weak)]'
+  'h-[32px] rounded-md border border-[var(--line-strong)] bg-white px-2.5 text-[14px] text-[var(--ink)] outline-none focus:border-[var(--primary)] focus:shadow-[0_0_0_3px_var(--primary-weak)]'
 
 export function TextInput({
   value = '',
@@ -87,7 +87,7 @@ export function TextInput({
     return (
       <textarea
         data-testid={testId}
-        className={`w-full resize-y rounded-md border border-[var(--line-strong)] px-2.5 py-2 text-[13px] leading-relaxed text-[var(--ink)] outline-none focus:border-[var(--primary)] focus:shadow-[0_0_0_3px_var(--primary-weak)] ${mono ? 'mono text-[12px]' : ''} ${readOnly ? 'bg-[#F8FAFC] text-[var(--muted)]' : 'bg-white'}`}
+        className={`w-full resize-y rounded-md border border-[var(--line-strong)] px-2.5 py-2 text-[14px] leading-relaxed text-[var(--ink)] outline-none focus:border-[var(--primary)] focus:shadow-[0_0_0_3px_var(--primary-weak)] ${mono ? 'mono text-[13px]' : ''} ${readOnly ? 'bg-[#F8FAFC] text-[var(--muted)]' : 'bg-white'}`}
         style={{ minHeight: `${rows * 20 + 16}px` }}
         rows={rows}
         value={value}
@@ -101,7 +101,7 @@ export function TextInput({
     <input
       data-testid={testId}
       type={type}
-      className={`${inputCls} w-full ${mono ? 'mono text-[12px]' : ''} ${readOnly ? 'bg-[#F8FAFC] text-[var(--muted)]' : ''}`}
+      className={`${inputCls} w-full ${mono ? 'mono text-[13px]' : ''} ${readOnly ? 'bg-[#F8FAFC] text-[var(--muted)]' : ''}`}
       value={value}
       placeholder={placeholder}
       readOnly={readOnly}
@@ -136,7 +136,7 @@ export function Select({
 
 export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
-    <label className="flex cursor-pointer items-center gap-2 text-[13px] text-[var(--ink-2)]">
+    <label className="flex cursor-pointer items-center gap-2 text-[14px] text-[var(--ink-2)]">
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       {label}
     </label>
