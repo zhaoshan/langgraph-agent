@@ -12,6 +12,8 @@ from app.contexts.compilation.domain.spec import AgentSpec, NodeDef, ToolDef
 from app.contexts.compilation.infrastructure.middleware_factory import build_middlewares
 from app.contexts.compilation.infrastructure.model_factory import FakeModelFactory
 from app.contexts.tools.application.service import ToolExecutionService
+from app.contexts.tools.infrastructure.builtin_tools import BuiltinToolBackend
+from app.contexts.tools.infrastructure.http_tool import HttpToolBackend
 from app.contexts.tools.infrastructure.mcp_tool import McpToolBackend
 from app.contexts.tools.infrastructure.secret_resolver import EnvSecretResolver
 
@@ -57,15 +59,18 @@ async def test_mcp_tool_backend__AC_P3C_01(monkeypatch: pytest.MonkeyPatch) -> N
 
         yield Session()
 
-    backend = McpToolBackend(EnvSecretResolver(), session_factory=fake_session)
-    svc = ToolExecutionService(backends={"mcp": backend})
+    resolver = EnvSecretResolver()
+    backend = McpToolBackend(resolver, session_factory=fake_session)
+    builtin = BuiltinToolBackend(http_backend=HttpToolBackend(resolver), secret_resolver=resolver, mcp_backend=backend)
+    svc = ToolExecutionService(backends={"builtin": builtin})
     ok_tool = ToolDef(
         id="mcp_tool",
-        type="mcp",
-        config={"url": "https://mcp.example.com/mcp", "tool_name": "search", "auth_ref": "env:" + "TEST_MCP_TOKEN"},
+        type="builtin",
+        config={"builtin": "mcp_call", "url": "https://mcp.example.com/mcp", "tool_name": "search", "auth_ref": "env:" + "TEST_MCP_TOKEN"},
+        input_schema={"type": "object", "properties": {"arguments": {"type": "object"}}},
         timeout_seconds=5,
     )
-    res = await svc.invoke(ok_tool, {"q": "hello"}, state={})
+    res = await svc.invoke(ok_tool, {"arguments": {"q": "hello"}}, state={})
     assert res["ok"] is True
     assert res["data"]["text"] == "line1\nline2"
     assert calls["url"] == "https://mcp.example.com/mcp"
@@ -73,28 +78,28 @@ async def test_mcp_tool_backend__AC_P3C_01(monkeypatch: pytest.MonkeyPatch) -> N
     assert calls["name"] == "search" and calls["arguments"] == {"q": "hello"}
 
     # 工具返回 error
-    err_tool = ToolDef(id="e", type="mcp", config={"url": "https://x/mcp", "tool_name": "tool_err"}, timeout_seconds=5)
+    err_tool = ToolDef(id="e", type="builtin", config={"builtin": "mcp_call", "url": "https://x/mcp", "tool_name": "tool_err"}, timeout_seconds=5)
     res_err = await svc.invoke(err_tool, {}, state={})
     assert res_err["ok"] is False and res_err["error_code"] == "TOOL_MCP_ERROR"
     assert "bad input" in res_err["error"]
 
     # rpc 异常
-    boom_tool = ToolDef(id="b", type="mcp", config={"url": "https://x/mcp", "tool_name": "boom"}, timeout_seconds=5)
+    boom_tool = ToolDef(id="b", type="builtin", config={"builtin": "mcp_call", "url": "https://x/mcp", "tool_name": "boom"}, timeout_seconds=5)
     res_boom = await svc.invoke(boom_tool, {}, state={})
     assert res_boom["ok"] is False and res_boom["error_code"] == "TOOL_MCP_ERROR"
 
     # 超时
-    slow_tool = ToolDef(id="s", type="mcp", config={"url": "https://x/mcp", "tool_name": "slow"}, timeout_seconds=0.05)
+    slow_tool = ToolDef(id="s", type="builtin", config={"builtin": "mcp_call", "url": "https://x/mcp", "tool_name": "slow"}, timeout_seconds=0.05)
     res_slow = await svc.invoke(slow_tool, {}, state={})
     assert res_slow["ok"] is False and res_slow["error_code"] == "TOOL_TIMEOUT"
 
     # 缺配置/缺密钥
-    bad_cfg = await svc.invoke(ToolDef(id="bad", type="mcp", config={}), {}, state={})
+    bad_cfg = await svc.invoke(ToolDef(id="bad", type="builtin", config={"builtin": "mcp_call"}), {}, state={})
     assert bad_cfg["ok"] is False and bad_cfg["error_code"] == "TOOL_CONFIG_INVALID"
     missing_secret = ToolDef(
         id="ms",
-        type="mcp",
-        config={"url": "https://x/mcp", "tool_name": "search", "auth_ref": "env:" + "NOT_SET_MCP_TOKEN_XYZ"},
+        type="builtin",
+        config={"builtin": "mcp_call", "url": "https://x/mcp", "tool_name": "search", "auth_ref": "env:" + "NOT_SET_MCP_TOKEN_XYZ"},
     )
     res_ms = await svc.invoke(missing_secret, {}, state={})
     assert res_ms["ok"] is False and res_ms["error_code"] == "TOOL_SECRET_MISSING"

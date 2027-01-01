@@ -193,8 +193,8 @@ async def test_state_history_and_fork__AC_P1_06(api_client: httpx.AsyncClient) -
 async def test_draft_and_published_instance_isolation__AC_P1_07(api_client: httpx.AsyncClient) -> None:
     published = example_spec()
     draft = copy.deepcopy(published)
-    draft["models"]["fast"]["name"] = "gpt-4.1-mini-draft"
-    draft["models"]["default"]["name"] = "gpt-4.1-draft"
+    draft["models"]["fast"]["name"] = "deepseek-flash-fast-draft"
+    draft["models"]["default"]["name"] = "deepseek-flash-draft"
 
     await load_spec_api(api_client, "agent-service-demo", "1.0.0", published, mode="published")
     await load_spec_api(api_client, "agent-service-demo", "draft", draft, mode="draft")
@@ -208,8 +208,8 @@ async def test_draft_and_published_instance_isolation__AC_P1_07(api_client: http
 
     pub_text = " ".join(m["content"] for m in pub_run["output"]["messages"] if m.get("role") == "assistant")
     draft_text = " ".join(m["content"] for m in draft_run["output"]["messages"] if m.get("role") == "assistant")
-    assert "gpt-4.1-mini" in pub_text and "draft" not in pub_text
-    assert "gpt-4.1-mini-draft" in draft_text
+    assert "deepseek-flash" in pub_text and "draft" not in pub_text
+    assert "deepseek-flash-draft" in draft_text
 
     threads = {t["thread_id"]: t for t in (await api_client.get("/internal/v1/threads")).json()["threads"]}
     assert threads[tid_pub]["mode"] == "published" and threads[tid_pub]["agent_version"] == "1.0.0"
@@ -273,3 +273,13 @@ async def test_internal_token_required(api_client: httpx.AsyncClient) -> None:
     assert r.headers["content-type"].startswith("application/problem+json")
     body = r.json()
     assert body["code"] == "UNAUTHORIZED" and body["status"] == 401
+
+
+@pytest.mark.asyncio
+async def test_instance_recursion_limit_from_spec__AC_P1_01(api_client: httpx.AsyncClient) -> None:
+    spec = example_spec()
+    spec["graph"]["recursion_limit"] = 12
+    await load_spec_api(api_client, "agent-rec-limit", "1.0.0", spec)
+    instances = (await api_client.get("/internal/v1/agents")).json()["instances"]
+    inst = next(i for i in instances if i["instance_id"] == "agent-rec-limit@1.0.0")
+    assert inst["recursion_limit"] == 12

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -16,7 +17,12 @@ from app.contexts.compilation.infrastructure.model_factory import FakeModelFacto
 from app.contexts.tools.application.service import ToolExecutionService
 from app.contexts.tools.domain.fusion import fuse_evidence
 from app.contexts.tools.infrastructure.builtin_tools import BuiltinToolBackend
-from app.contexts.tools.infrastructure.embeddings import HashEmbeddingProvider, OpenAICompatibleEmbeddingProvider
+from app.contexts.tools.infrastructure.embeddings import (
+    HashEmbeddingProvider,
+    OpenAICompatibleEmbeddingProvider,
+    build_embedding_provider,
+    load_embedding_model_config,
+)
 from app.contexts.tools.infrastructure.http_tool import HttpToolBackend
 from app.contexts.tools.infrastructure.pg_retriever import PgVectorRetriever
 from app.contexts.tools.infrastructure.secret_resolver import EnvSecretResolver
@@ -45,7 +51,7 @@ async def test_pg_retriever_query_and_degrade__AC_P3B_02(monkeypatch: pytest.Mon
 
         async def fetchall(self) -> list[dict[str, Any]]:
             return [
-                {"chunk_id": "kchk_1", "document_id": "kdoc_1", "collection_id": "help_center", "content": "提前结清可线上办理", "document_title": "指南", "score": 0.82},
+                {"chunk_id": "kchk_1", "document_id": "kdoc_1", "collection_id": "help_center", "content": "提前结清可线上办理", "metadata": {"section": "指南"}, "document_title": "指南", "vector_score": 0.82},
             ]
 
     class FakeConn:
@@ -75,7 +81,10 @@ async def test_pg_retriever_query_and_degrade__AC_P3B_02(monkeypatch: pytest.Mon
     assert len(docs) == 1
     assert docs[0]["content"] == "提前结清可线上办理"
     assert docs[0]["source"] == "指南"
-    assert docs[0]["score"] == 0.82
+    assert docs[0]["section"] == "指南"
+    assert docs[0]["vector_score"] == 0.82
+    assert docs[0]["keyword_score"] > 0
+    assert docs[0]["score"] == docs[0]["hybrid_score"] == round(0.7 * 0.82 + 0.3 * docs[0]["keyword_score"], 6)
     assert captured["params"][1] == "help_center"
     assert captured["params"][2] == 64
     assert captured["params"][3].startswith("[")  # query vector literal
@@ -202,7 +211,10 @@ async def test_embedding_provider_and_fallback__AC_P3E_04(monkeypatch: pytest.Mo
     vecs = await provider.embed(["提前结清"])
     assert seen["url"].endswith("/embeddings")
     assert seen["auth"] == "Bearer k"
+    assert '"input_type":"passage"' in seen["body"]
     assert vecs == [[0.5, 0.5]]
+    await provider.embed(["查询"], input_type="query")
+    assert '"input_type":"query"' in seen["body"]
 
     def failing(request: httpx.Request) -> httpx.Response:
         return httpx.Response(500, text="error")
@@ -213,3 +225,73 @@ async def test_embedding_provider_and_fallback__AC_P3E_04(monkeypatch: pytest.Mo
 
     h = HashEmbeddingProvider(dims=6)
     assert len((await h.embed(["x"]))[0]) == 6
+
+
+async def test_platform_embedding_config_from_db__AC_P3E_04(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TEST_PLATFORM_EMB_KEY", "sk-test-emb")
+    captured: dict[str, Any] = {}
+
+    class FakeCursor:
+        async def __aenter__(self) -> FakeCursor:
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+        async def execute(self, sql: str, params: Any = None) -> None:
+            captured["sql"] = sql
+
+        async def fetchone(self) -> dict[str, Any]:
+            return {
+                "provider": "openrouter",
+                "name": "nvidia/nemotron-3.5-embed-1b",
+                "base_url": "https://openrouter.ai/api/v1",
+                "secret_ref": "env:" + "TEST_PLATFORM_EMB_KEY",
+                "dimensions": 2048,
+            }
+
+    class FakeConn:
+        def cursor(self, row_factory: Any = None) -> FakeCursor:
+            return FakeCursor()
+
+        async def __aenter__(self) -> FakeConn:
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+    async def fake_connect(*args: Any, **kwargs: Any) -> FakeConn:
+        captured["dsn"] = args[0]
+        return FakeConn()
+
+    monkeypatch.setattr("psycopg.AsyncConnection.connect", fake_connect)
+    row = await load_embedding_model_config("postgresql://fake/db")
+    assert row is not None
+    assert "platform_models" in captured["sql"] and "embedding" in captured["sql"]
+    assert row["name"] == "nvidia/nemotron-3.5-embed-1b"
+
+    settings = SimpleNamespace(
+        fake_embeddings=False,
+        embedding_model="env-fallback-model",
+        embedding_base_url="https://fallback/v1",
+        embedding_secret_ref="",  # nosec B106 - 测试占位空值
+        embedding_api_key="",
+        embedding_dims=64,
+        embedding_timeout_seconds=5.0,
+    )
+    provider = build_embedding_provider(settings, row)
+    assert isinstance(provider, OpenAICompatibleEmbeddingProvider)
+    assert provider.model == "nvidia/nemotron-3.5-embed-1b"
+    assert provider.base_url == "https://openrouter.ai/api/v1"
+    assert provider.dims == 2048
+
+    # 假向量模式优先：不受 DB 配置影响
+    settings.fake_embeddings = True
+    assert isinstance(build_embedding_provider(settings, row), HashEmbeddingProvider)
+
+    # 无 DB 行时回退 env 配置
+    settings.fake_embeddings = False
+    settings.embedding_secret_ref = "env:" + "TEST_PLATFORM_EMB_KEY"
+    fallback = build_embedding_provider(settings, None)
+    assert isinstance(fallback, OpenAICompatibleEmbeddingProvider)
+    assert fallback.model == "env-fallback-model" and fallback.dims == 64

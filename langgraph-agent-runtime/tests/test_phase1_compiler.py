@@ -134,3 +134,13 @@ def test_compiler_core_channels_presets__AC_P1_01() -> None:
     assert {"messages", "intent", "_route", "approval", "handoff", "tool_results", "retrieved_docs"} <= names
     schema = build_state_schema(SpecModel.model_validate(load_spec()))
     assert "intent" in schema.__annotations__
+
+
+def test_tool_type_only_builtin_or_http__AC_P1_02() -> None:
+    bad = load_spec()
+    bad["tools"][0]["type"] = "mcp"
+    res = compile_dict(bad)
+    assert res.ok is False
+    finding = next(f for f in res.errors if f.code == "TOOL_TYPE_UNSUPPORTED")
+    assert finding.path == "tools[0].type"
+

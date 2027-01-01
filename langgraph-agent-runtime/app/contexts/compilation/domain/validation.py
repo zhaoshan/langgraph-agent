@@ -116,6 +116,17 @@ def validate_spec(spec: AgentSpec) -> ValidationReport:
         if node.type not in SUPPORTED_NODE_TYPES:
             report.add("error", "NODE_TYPE_UNSUPPORTED", f"{path}.type", f"不支持的节点类型: {node.type}（阶段 1 支持: {sorted(SUPPORTED_NODE_TYPES)}）")
 
+    # ---- tools：AgentSpec 只允许 builtin（runtime 内置执行器）/ http（固定地址 HTTP）
+    supported_tool_types = {"builtin", "http"}
+    for i, tdef in enumerate(spec.tools):
+        if tdef.type not in supported_tool_types:
+            report.add(
+                "error",
+                "TOOL_TYPE_UNSUPPORTED",
+                f"tools[{i}].type",
+                f"不支持的工具类型: {tdef.type}（仅支持 builtin / http；MCP/Skill 请使用 builtin mcp_call/skill_call）",
+            )
+
     # ---- entry
     if not spec.graph.entry:
         report.add("error", "MISSING_ENTRY", "graph.entry", "缺少 graph.entry")

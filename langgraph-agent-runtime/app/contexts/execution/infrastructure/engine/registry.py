@@ -65,6 +65,15 @@ class GraphRegistry:
                 raise CompileFailedError(
                     f"AgentSpec 编译失败（{len(outcome.errors)} 个 error）", findings=outcome.findings
                 )
+            graph_cfg = spec.get("graph") if isinstance(spec, dict) else {}
+            runtime_cfg = spec.get("runtime") if isinstance(spec, dict) else {}
+            raw_limit = graph_cfg.get("recursion_limit") if isinstance(graph_cfg, dict) else None
+            if raw_limit is None and isinstance(runtime_cfg, dict):
+                raw_limit = runtime_cfg.get("recursion_limit")
+            try:
+                recursion_limit = int(raw_limit) if raw_limit is not None and int(raw_limit) > 0 else None
+            except (TypeError, ValueError):
+                recursion_limit = None
             instance = GraphInstance(
                 instance_id=instance_id,
                 agent_id=agent_id,
@@ -76,6 +85,7 @@ class GraphRegistry:
                 mermaid=outcome.mermaid,
                 findings=outcome.findings,
                 loaded_at=utc_now_iso(),
+                recursion_limit=recursion_limit,
             )
             self._instances[instance_id] = instance
             log_info(

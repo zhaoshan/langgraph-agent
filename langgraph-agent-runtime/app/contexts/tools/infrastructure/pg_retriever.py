@@ -9,7 +9,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from app.contexts.tools.domain.embedding import embed_text, vector_literal
-from app.contexts.tools.domain.fusion import fuse_evidence
+from app.contexts.tools.domain.fusion import fuse_evidence, keyword_score
 from app.shared.logging import log_warning
 
 
@@ -24,7 +24,10 @@ class PgVectorRetriever:
 
     async def _embed_query(self, query: str) -> list[float]:
         if self._embedding is not None:
-            vecs = await self._embedding.embed([query])
+            try:
+                vecs = await self._embedding.embed([query], input_type="query")
+            except TypeError:
+                vecs = await self._embedding.embed([query])
             return vecs[0] if vecs else []
         return embed_text(query)
 
@@ -54,29 +57,45 @@ class PgVectorRetriever:
         raw_vec = await self._embed_query(query)
         q_vec = vector_literal(raw_vec)
         dims = len(raw_vec) or self._dims()
+        candidate_limit = max(top_k * 4, 20)
         sql = """
-            SELECT c.chunk_id, c.document_id, c.collection_id, c.content,
+            SELECT c.chunk_id, c.document_id, c.collection_id, c.content, c.metadata,
                    d.title AS document_title,
-                   1 - (c.embedding <=> %s::vector) AS score
+                   1 - (c.embedding <=> %s::vector) AS vector_score
               FROM knowledge_chunks c
               JOIN knowledge_documents d ON d.document_id = c.document_id
              WHERE c.collection_id = %s AND c.embedding_dims = %s
-               AND 1 - (c.embedding <=> %s::vector) >= %s
              ORDER BY c.embedding <=> %s::vector
              LIMIT %s
         """
         async with await psycopg.AsyncConnection.connect(self._dsn, autocommit=True) as conn:
             async with conn.cursor(row_factory=dict_row) as cur:
-                await cur.execute(sql, (q_vec, collection, dims, q_vec, min_score, q_vec, top_k))
+                await cur.execute(sql, (q_vec, collection, dims, q_vec, candidate_limit))
                 rows = await cur.fetchall()
-        return [
-            {
-                "chunk_id": r["chunk_id"],
-                "document_id": r["document_id"],
-                "collection_id": r["collection_id"],
-                "content": r.get("content") or "",
-                "source": r.get("document_title") or r["document_id"],
-                "score": round(float(r.get("score") or 0.0), 6),
-            }
-            for r in rows
-        ]
+        results: list[dict[str, Any]] = []
+        for r in rows:
+            content = r.get("content") or ""
+            source = r.get("document_title") or r["document_id"]
+            vector_score = round(float(r.get("vector_score") or 0.0), 6)
+            kw_score = keyword_score(query, f"{source} {content}")
+            hybrid = round(0.7 * vector_score + 0.3 * kw_score, 6)
+            if hybrid < min_score:
+                continue
+            meta = r.get("metadata") or {}
+            results.append(
+                {
+                    "chunk_id": r["chunk_id"],
+                    "document_id": r["document_id"],
+                    "collection_id": r["collection_id"],
+                    "content": content,
+                    "metadata": meta,
+                    "section": str(meta.get("section") or "") if isinstance(meta, dict) else "",
+                    "source": source,
+                    "vector_score": vector_score,
+                    "keyword_score": kw_score,
+                    "hybrid_score": hybrid,
+                    "score": hybrid,
+                }
+            )
+        results.sort(key=lambda x: (float(x.get("hybrid_score") or 0.0), float(x.get("vector_score") or 0.0)), reverse=True)
+        return results[: max(top_k * 2, 10)]

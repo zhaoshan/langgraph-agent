@@ -214,7 +214,7 @@ class RuntimeService:
                         stream_input=stream_input,
                         context=context,
                         trace_config=trace_config,
-                        recursion_limit=self._default_recursion_limit,
+                        recursion_limit=instance.recursion_limit or self._default_recursion_limit,
                     )
                     try:
                         async for ev in gen:
@@ -395,6 +395,7 @@ class RuntimeService:
             "mermaid": instance.mermaid,
             "findings": instance.findings,
             "loaded_at": instance.loaded_at,
+            "recursion_limit": instance.recursion_limit,
         }
 
     def _flush_tracer(self) -> None:

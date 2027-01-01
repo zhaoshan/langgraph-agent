@@ -60,6 +60,10 @@ async def test_builtin_tools_and_argument_validation__AC_P3A_02() -> None:
 
     now = await svc.invoke(_tool(id="now", config={"builtin": "current_time"}), {}, state={})
     assert now["ok"] is True and isinstance(now["data"]["iso"], str)
+    shanghai = await svc.invoke(_tool(id="now", config={"builtin": "current_time"}), {"timezone": "Asia/Shanghai"}, state={})
+    assert shanghai["ok"] is True and shanghai["data"]["timezone"] == "Asia/Shanghai" and "+08:00" in shanghai["data"]["iso"]
+    bad_tz = await svc.invoke(_tool(id="now", config={"builtin": "current_time"}), {"timezone": "Not/AZone"}, state={})
+    assert bad_tz["ok"] is False and bad_tz["error_code"] == "TOOL_ARGUMENT_INVALID"
 
     handoff = await svc.invoke(_tool(id="ho", config={"builtin": "handoff"}), {"queue": "vip", "reason": "timeout"}, state={})
     assert handoff["ok"] is True and handoff["data"]["handoff"] == {"queue": "vip", "reason": "timeout"}
@@ -284,3 +288,151 @@ async def test_tool_node_and_agent_tool_integration__AC_P3A_04() -> None:
     kb_res = await svc.invoke(spec.tool_map()["search_kb"], {"query": "提前结清"}, state={})
     assert kb_res["ok"] is False and kb_res["error_code"] == "TOOL_NOT_IMPLEMENTED"
     assert "phase 1" not in (kb_res["error"] or "")
+
+
+async def test_tavily_search_builtin__AC_P3A_06(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-unit-test")
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append({"url": str(request.url), "body": json.loads(request.content.decode())})
+        return httpx.Response(
+            200,
+            json={"query": "LangGraph", "results": [{"title": "LangGraph", "url": "https://example.com/lg", "content": "snippet", "score": 0.9}]},
+        )
+
+    svc = _service(httpx.MockTransport(handler))
+    tool = _tool(
+        id="webfetch",
+        config={"builtin": "tavily_search", "secret_ref": _ref("TAVILY_API_KEY")},
+        input_schema={
+            "type": "object",
+            "required": ["query"],
+            "properties": {"query": {"type": "string"}, "max_results": {"type": "integer"}},
+        },
+    )
+    res = await svc.invoke(tool, {"query": "LangGraph", "max_results": 3}, state={})
+    assert res["ok"] is True
+    assert res["data"]["total"] == 1
+    assert res["data"]["results"][0] == {
+        "title": "LangGraph",
+        "url": "https://example.com/lg",
+        "content": "snippet",
+        "score": 0.9,
+    }
+    assert seen[0]["url"] == "https://api.tavily.com/search"
+    assert seen[0]["body"] == {"api_key": "tvly-unit-test", "query": "LangGraph", "max_results": 3}
+
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    missing = await svc.invoke(tool, {"query": "x"}, state={})
+    assert missing["ok"] is False and missing["error_code"] == "TOOL_SECRET_MISSING"
+
+
+async def test_retriever_search_builtin_resolves_spec_retriever__AC_P3A_06() -> None:
+    class FakeRetriever:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, Any]] = []
+
+        async def search(self, retriever: Any, query: str, *, fusion: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+            self.calls.append({"id": retriever.id, "collection": retriever.config.get("collection"), "query": query})
+            return [{"content": "提前结清流程", "source": "指南", "score": 0.8}]
+
+    resolver = EnvSecretResolver()
+    http_backend = HttpToolBackend(resolver)
+    fake_retriever = FakeRetriever()
+    builtin_backend = BuiltinToolBackend(http_backend=http_backend, secret_resolver=resolver, retriever_port=fake_retriever)
+    svc = ToolExecutionService(backends={"builtin": builtin_backend, "http": http_backend})
+    spec = AgentSpec.model_validate(
+        {
+            "schema_version": "1.0",
+            "agent": {"id": "kb-agent", "name": "kb-agent"},
+            "models": {"default": {"provider": "deepseek", "name": "deepseek-flash"}},
+            "state": {"channels": [{"name": "messages", "type": "messages", "reducer": "add_messages"}, {"name": "tool_results", "type": "list", "reducer": "append"}]},
+            "graph": {
+                "entry": "call_kb",
+                "nodes": [
+                    {"id": "call_kb", "type": "tool", "tools": ["search_kb"], "metadata": {"args": {"query": "提前结清", "top_k": 3}}},
+                    {"id": "finish", "type": "end"},
+                ],
+                "edges": [{"from": "call_kb", "to": "finish"}],
+            },
+            "tools": [
+                {
+                    "id": "search_kb",
+                    "type": "builtin",
+                    "config": {"builtin": "retriever_search"},
+                    "input_schema": {"type": "object", "required": ["query"], "properties": {"query": {"type": "string"}, "top_k": {"type": "integer"}}},
+                }
+            ],
+            "retrievers": [{"id": "kb_help", "type": "vector", "config": {"collection": "help_center"}, "top_k": 5}],
+        }
+    )
+    outcome = CompileAgentSpecUseCase(LangGraphSpecCompiler(), max_cache=4).execute(
+        spec,
+        model_factory=FakeModelFactory(),
+        tool_runner=svc,
+        retriever_port=fake_retriever,
+        checkpointer=InMemorySaver(),
+    )
+    assert outcome.ok is True, outcome.findings
+    state = await outcome.graph.ainvoke({"messages": []}, config={"configurable": {"thread_id": "t-kb"}})
+    result = state["tool_results"][0]["result"]
+    assert result["ok"] is True and result["data"]["total"] == 1
+    assert fake_retriever.calls == [{"id": "kb_help", "collection": "help_center", "query": "提前结清"}]
+
+
+async def test_mcp_call_and_skill_call_builtins__AC_P3A_07() -> None:
+    from app.contexts.tools.domain.models import ToolResult
+
+    class FakeMcp:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, Any]] = []
+
+        async def execute(self, tool: Any, args: dict[str, Any]) -> ToolResult:
+            self.calls.append({"id": tool.id, "config": tool.config, "args": args})
+            return ToolResult(ok=True, data={"text": f"mcp:{tool.config['tool_name']}:{args.get('q')}"})
+
+    skills = {
+        "summarize": {"skill_id": "summarize", "name": "摘要技能", "mode": "llm", "prompt": "请总结：{{input}}", "enabled": True},
+        "script_skill": {"skill_id": "script_skill", "name": "脚本技能", "mode": "script", "script": "print(1)", "enabled": True},
+    }
+    resolver = EnvSecretResolver()
+    fake_mcp = FakeMcp()
+    backend = BuiltinToolBackend(
+        http_backend=HttpToolBackend(resolver),
+        secret_resolver=resolver,
+        mcp_backend=fake_mcp,
+        model_factory=FakeModelFactory(),
+        skill_loader=lambda sid: skills.get(sid),
+        model_config_loader=lambda: {"provider": "deepseek", "name": "deepseek-flash", "base_url": "https://api.deepseek.com", "secret_ref": _ref("LLM_DEEPSEEK_API_KEY")},
+    )
+    svc = ToolExecutionService(backends={"builtin": backend})
+
+    mcp_tool = _tool(
+        id="mcp_call",
+        config={"builtin": "mcp_call", "url": "https://mcp.example.com/mcp", "tool_name": "search", "auth_ref": _ref("MCP_TOKEN")},
+        input_schema={"type": "object", "properties": {"arguments": {"type": "object"}}},
+    )
+    res = await svc.invoke(mcp_tool, {"arguments": {"q": "langgraph"}}, state={})
+    assert res["ok"] is True and res["data"]["text"] == "mcp:search:langgraph"
+    assert fake_mcp.calls[-1]["config"] == {"url": "https://mcp.example.com/mcp", "tool_name": "search", "auth_ref": _ref("MCP_TOKEN")}
+    assert fake_mcp.calls[-1]["args"] == {"q": "langgraph"}
+
+    missing_url = await svc.invoke(_tool(id="mcp_call", config={"builtin": "mcp_call", "tool_name": "search"}), {}, state={})
+    assert missing_url["ok"] is False and missing_url["error_code"] == "TOOL_CONFIG_INVALID"
+
+    skill_tool = _tool(
+        id="skill_call",
+        config={"builtin": "skill_call", "skill_id": "summarize"},
+        input_schema={"type": "object", "required": ["input"], "properties": {"input": {"type": "string"}}},
+    )
+    skill_res = await svc.invoke(skill_tool, {"input": "hello"}, state={})
+    assert skill_res["ok"] is True
+    assert skill_res["data"]["skill_id"] == "summarize" and skill_res["data"]["mode"] == "llm"
+    assert "[fake:deepseek-flash]" in skill_res["data"]["output"]
+
+    missing_skill = await svc.invoke(_tool(id="skill_call", config={"builtin": "skill_call", "skill_id": "nope"}), {"input": "x"}, state={})
+    assert missing_skill["ok"] is False and missing_skill["error_code"] == "TOOL_SKILL_NOT_FOUND"
+
+    script_res = await svc.invoke(_tool(id="skill_call", config={"builtin": "skill_call", "skill_id": "script_skill"}), {"input": "x"}, state={})
+    assert script_res["ok"] is False and script_res["error_code"] == "TOOL_NOT_IMPLEMENTED"

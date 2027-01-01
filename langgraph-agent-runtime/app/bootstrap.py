@@ -19,7 +19,7 @@ from app.contexts.execution.infrastructure.persistence.memory_repo import InMemo
 from app.contexts.observability.infrastructure.tracer import LangfuseTracer, RecordingTracer
 from app.contexts.tools.application.service import ToolExecutionService
 from app.contexts.tools.infrastructure.builtin_tools import BuiltinToolBackend
-from app.contexts.tools.infrastructure.embeddings import build_embedding_provider
+from app.contexts.tools.infrastructure.embeddings import build_embedding_provider, load_embedding_model_config
 from app.contexts.tools.infrastructure.http_tool import HttpToolBackend
 from app.contexts.tools.infrastructure.mcp_tool import McpToolBackend
 from app.contexts.tools.infrastructure.pg_retriever import PgVectorRetriever
@@ -67,16 +67,25 @@ async def startup(app: Any) -> None:
 
     model_factory = FakeModelFactory() if settings.fake_models else LangChainModelFactory()
     secret_resolver = EnvSecretResolver()
-    http_tool_backend = HttpToolBackend(secret_resolver)
-    builtin_tool_backend = BuiltinToolBackend(
-        http_backend=http_tool_backend, secret_resolver=secret_resolver, store=store
-    )
-    mcp_tool_backend = McpToolBackend(secret_resolver)
-    tool_runner = ToolExecutionService(
-        backends={"builtin": builtin_tool_backend, "http": http_tool_backend, "mcp": mcp_tool_backend}
-    )
-    embedding_provider = build_embedding_provider(settings)
+    embedding_model_row = None
+    if not settings.fake_embeddings:
+        embedding_model_row = await load_embedding_model_config(settings.database_url)
+    embedding_provider = build_embedding_provider(settings, embedding_model_row)
     retriever_port = PgVectorRetriever(settings.database_url, embedding=embedding_provider)
+    http_tool_backend = HttpToolBackend(secret_resolver)
+    mcp_tool_backend = McpToolBackend(secret_resolver)
+    builtin_tool_backend = BuiltinToolBackend(
+        http_backend=http_tool_backend,
+        secret_resolver=secret_resolver,
+        store=store,
+        retriever_port=retriever_port,
+        mcp_backend=mcp_tool_backend,
+        database_url=settings.database_url,
+        model_factory=model_factory,
+    )
+    tool_runner = ToolExecutionService(
+        backends={"builtin": builtin_tool_backend, "http": http_tool_backend}
+    )
     use_case = CompileAgentSpecUseCase(LangGraphSpecCompiler(), max_cache=settings.compile_cache_size)
     compiler_facade = AgentSpecCompilerFacade(use_case)
     registry = GraphRegistry(

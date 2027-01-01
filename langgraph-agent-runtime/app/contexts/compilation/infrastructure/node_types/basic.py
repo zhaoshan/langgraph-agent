@@ -106,8 +106,9 @@ def compile_tool(ctx: Any, node: NodeDef) -> tuple[Any, dict[str, Any]]:
             tdef = ctx.spec.tool_map().get(tid)
             if tdef is None:
                 continue
+            resolved = ctx.resolve_tool_def(tdef) if hasattr(ctx, "resolve_tool_def") else tdef
             try:
-                res = await ctx.tool_runner.invoke(tdef, args, state=state)
+                res = await ctx.tool_runner.invoke(resolved, args, state=state)
             except Exception as exc:  # noqa: BLE001 - 工具失败返回结构化错误
                 res = {"error": f"{type(exc).__name__}: {exc}"}
             results.append({"tool_id": tid, "result": res})
