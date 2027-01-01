@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
@@ -114,18 +115,64 @@ class FakeModelFactory:
         return FakeChatModel(response_text=text, delay_seconds=delay)
 
 
+_OPENAI_COMPATIBLE_PROVIDERS = frozenset({
+    "openai",
+    "openrouter",
+    "deepseek",
+    "aliyun",
+    "aliyun-maas",
+    "openai_compatible",
+    "openai-compatible",
+})
+
+
+def resolve_secret_ref(secret_ref: str) -> str | None:
+    """解析 secret_ref（env:VAR_NAME / secret://env/VAR_NAME）为环境变量值；不记录密钥内容。"""
+    ref = (secret_ref or "").strip()
+    if not ref:
+        return None
+    env_name = ""
+    if ref.startswith("env:"):
+        env_name = ref[4:].strip()
+    elif ref.startswith("secret://env/"):
+        env_name = ref[len("secret://env/") :].strip()
+    if not env_name:
+        log_warning("model-factory", "unsupported secret_ref format", secret_ref_prefix=ref[:24])
+        return None
+    value = os.environ.get(env_name)
+    if not value:
+        log_warning("model-factory", "secret_ref env var missing", env_name=env_name)
+        return None
+    return value
+
+
 class LangChainModelFactory:
-    """生产：init_chat_model(provider:model)。"""
+    """生产：OpenAI 兼容端点（带 base_url）走 ChatOpenAI；其余走 init_chat_model(provider:model)。"""
 
     def create(self, model_name: str, cfg: ModelConfig) -> Any:
         try:
+            provider = (cfg.provider or "openai").lower()
+            base_url = (cfg.base_url or "").strip()
+            api_key = resolve_secret_ref(cfg.secret_ref)
+            if base_url or provider in _OPENAI_COMPATIBLE_PROVIDERS:
+                from langchain_openai import ChatOpenAI
+
+                kwargs: dict[str, Any] = {"model": cfg.name, "temperature": cfg.temperature}
+                if cfg.max_tokens:
+                    kwargs["max_tokens"] = cfg.max_tokens
+                if base_url:
+                    kwargs["base_url"] = base_url
+                if api_key:
+                    kwargs["api_key"] = api_key
+                return ChatOpenAI(**kwargs)
+
             from langchain.chat_models import init_chat_model
 
-            model_str = cfg.name if ":" in cfg.name else f"{cfg.provider}:{cfg.name}"
-            kwargs: dict[str, Any] = {"temperature": cfg.temperature}
+            model_str = cfg.name if ":" in cfg.name else f"{provider}:{cfg.name}"
+            kwargs = {"temperature": cfg.temperature}
             if cfg.max_tokens:
                 kwargs["max_tokens"] = cfg.max_tokens
             return init_chat_model(model=model_str, **kwargs)
         except Exception as exc:  # noqa: BLE001 - 模型初始化失败需显式降级提示
-            log_warning("model-factory", "init_chat_model failed", model=cfg.name, error=type(exc).__name__)
+            log_warning("model-factory", "model factory init failed", model=cfg.name, error=type(exc).__name__)
             raise

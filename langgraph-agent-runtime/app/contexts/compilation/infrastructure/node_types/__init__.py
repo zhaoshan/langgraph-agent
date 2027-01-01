@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from app.contexts.compilation.domain.spec import NodeDef
-from app.contexts.compilation.infrastructure.node_types import basic, reasoning
+from app.contexts.compilation.infrastructure.node_types import basic, deep_agent, reasoning
 
 NodeCompiler = Callable[[Any, NodeDef], tuple[Callable[..., Any], dict[str, Any]]]
 
@@ -21,6 +21,7 @@ NODE_COMPILERS: dict[str, NodeCompiler] = {
     "agent": reasoning.compile_agent,
     "router": reasoning.compile_router,
     "human": reasoning.compile_human,
+    "deep_agent": deep_agent.compile_deep_agent,
 }
 
 __all__ = ["NODE_COMPILERS", "NodeCompiler"]

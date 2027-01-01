@@ -9,7 +9,7 @@
 - **定义层 API**：Agent CRUD、草稿读写（`base_spec_hash` 409 / `If-Match` 412）、编译校验（代理 runtime）、静态审计 v1、发布（编译校验 + 加载 runtime + 切指针，版本 semver 递增）、版本列表、回滚、删除版本、结构差异、图布局。
 - **会话代理**：`/api/v1/threads`（创建会话：解析 published/draft 版本 → 推 runtime 加载实例 → 建 thread → 落台账）、`/runs`（SSE 透传 + 旁路台账 `session_messages`/`session_runs`）、resume/cancel、state/history/fork、SSE 回放（`last_event_id`）。
 - **质量/评测预留（阶段 5）**：`eval_datasets`/`eval_items`/`eval_evaluators`/`eval_experiments`/`eval_results` 表；`/api/v1/eval/{status,datasets,items,evaluators,experiments}`；数据集/条目可 CRUD；experiment runner 返回 501 `EVAL_NOT_IMPLEMENTED`；会话/消息 `source` 支持 `manual|simulate|auto_sim|eval|online`（`source=eval` 评测隔离）。
-- **Web（Vite+React19+TS+Tailwind v4+zustand+router7+React Flow）**：Agent 首页/新建/导入 JSON；构建工作台（基础信息&模型、系统提示&模板、图编排 React Flow 画布+节点检查器+边编辑、状态通道、规则 Router、工具、运行设置；未发布徽标/校验/审计/保存草稿/发布）；Playground（流式对话、节点时间线、状态检查器、interrupt 表单、checkpoint 时间旅行/fork、trace 摘要）；版本页（版本列表/发布/回滚/差异对比）；评测预留页。
+- **Web（Vite+React19+TS+Tailwind v4+zustand+router7+React Flow）**：Agent 首页/新建/导入 JSON；构建工作台（参考 parlant-agent-web 编排页：56px ctxbar（返回/头像/名称/未发布徽标/版本 + 校验/配置审计/导出 JSON/版本历史/试跑/保存草稿/发布新版本弹窗（版本号 + 差异预览））+ 可拖动宽度分组模块导航（计数/提示）+ 模块 tip banner；模块采用 master-detail：图编排为「React Flow 画布（画布内悬浮新建节点）｜ 可收起右侧属性面板」两栏（面板头部固定：节点信息/标题/当前入口提示/设为入口/删除节点（二次确认）/从该节点添加边位于最上方，边详情/描述与删除边位于最上方；内容区滚动并按「核心配置/模板与输出/高级参数/Router 规则/高级 edges JSON」分组折叠；点击节点/边自动展开面板，拖拽连线、条件 when/默认分支编辑）、状态通道与提示词为列表+检查器、工具为列表+检查器；基础信息&模型、系统提示&模板（高级，含默认预设补全）、状态通道（含核心通道预设补全）、运行设置；全局消息/错误/校验 findings 与审计结果弹窗）；空白创建默认预设（p_system/p_greeting + 7 个核心通道 + reply→finish 起始图；default/fast 模型默认指向系统目录中的 deepseek:deepseek-flash，保证创建后即可在模型目录中匹配）；Playground（流式对话、节点时间线、状态检查器、interrupt 表单、checkpoint 时间旅行/fork、trace 摘要）；版本页（版本列表/发布/回滚/差异对比）；评测预留页。
 
 ## 2. 验收标准（EARS）与测试映射
 
@@ -26,6 +26,9 @@
 | AC-P2-09 | WHEN SSE 断开后按 offset 重连，THE SYSTEM SHALL 续传缺失事件 | `test_replay_stream_by_last_event_id__AC_P2_09`；`sse.test.ts`；e2e §10 |
 | AC-P2-10 | WHEN 使用评测预留入口，THE SYSTEM SHALL 提供数据集/条目与预留实验入口，并记录 source 隔离 | `test_eval_reserved_data_model_and_source_isolation__AC_P2_10`；`EvalPage.test.tsx`；e2e §11 |
 | AC-P2-11 | WHEN 启动 runtime/server，THE SYSTEM SHALL 从环境变量 / `.env` 文件读取配置（缺失必需项如 DATABASE_URL/INTERNAL_TOKEN 时启动报错，无代码内硬编码默认） | `runtime/tests/test_settings_env.py`、`server/tests/test_settings_port.py`、`web/src/shared/api/client.test.ts` |
+| AC-P2-12 | WHEN 手动创建空白 Agent，THE SYSTEM SHALL 提供默认可编译预设（p_system/p_greeting 提示词、核心状态通道 messages/intent/_route/approval/handoff/tool_results/retrieved_docs、reply+finish 起始图）；画布支持节点/边交互编辑与设入口、Router 规则在节点检查器中编辑 | `server/tests/test_phase2_api.py::test_default_spec_presets__AC_P2_12`、`web/src/features/build/presets.test.ts`、`web/src/features/build/graph/graphOps.test.ts`、`BuildPage.test.tsx`、`ExampleAgentWorkbench.test.tsx`（示例 Agent 工作台可行性与无损保存） |
+| AC-P2-13 | WHEN 在图编排画布拖动节点并刷新页面，THE SYSTEM SHALL 通过 `/agents/{id}/layout/main` 持久化并恢复节点坐标；连续拖动按顺序串行保存 | `web/src/features/build/modules/GraphModule.layout.test.tsx` |
+| AC-P2-14 | WHEN 用户在画布操作虚拟 START 节点或边，THE SYSTEM SHALL 支持选中/拖动/布局持久化/重置位置（虚拟 END 节点已移除，流程终点由 type=end 节点表示）；边默认使用贝塞尔曲线并支持线条类型（bezier/smoothstep/straight/step，入口边同样可调）、起点/目标下拉编辑与拖拽端点重连；节点四边中点均提供连接点，选中连线可拖动端点调整到左/右/上/下中点并持久化到 `graph_layouts`（含默认分支与入口边） | `web/src/features/build/modules/GraphModule.layout.test.tsx`、`web/src/features/build/graph/graphOps.test.ts`、`web/src/features/build/graph/GraphCanvas.test.tsx` |
 
 ## 3. BFF API（/api/v1）
 

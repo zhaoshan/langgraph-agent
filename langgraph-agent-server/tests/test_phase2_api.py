@@ -272,7 +272,7 @@ async def test_diff_between_versions__AC_P2_08(api_client) -> None:
             node["title"] = "新路由标题"
     spec["graph"]["nodes"].append({"id": "extra_node", "type": "template", "title": "新节点", "template": "hi"})
     spec["state"]["channels"].append({"name": "extra_channel", "type": "string", "default": ""})
-    spec["tools"] = [t for t in spec["tools"] if t["id"] != "webfetch"]
+    spec["tools"] = [t for t in spec["tools"] if t["id"] != "tavily_search"]
     await api_client.put(f"/api/v1/agents/{agent_id}/spec", json={"spec": spec, "base_spec_hash": spec_resp["spec_hash"]})
 
     diff = (await api_client.get(f"/api/v1/agents/{agent_id}/diff")).json()
@@ -283,10 +283,10 @@ async def test_diff_between_versions__AC_P2_08(api_client) -> None:
     assert any(p.startswith("graph.nodes[intent_router].title") for p in paths)
     assert any("extra_node" in p for p in paths)
     assert "state.channels[extra_channel]" in paths
-    assert "tools[webfetch]" in paths
+    assert "tools[tavily_search]" in paths
     kinds = {c["path"]: c["kind"] for c in diff["changes"]}
     assert kinds["agent.name"] == "change"
-    assert kinds["tools[webfetch]"] == "remove"
+    assert kinds["tools[tavily_search]"] == "remove"
 
 
 @pytest.mark.asyncio
@@ -345,3 +345,27 @@ async def test_eval_reserved_data_model_and_source_isolation__AC_P2_10(api_clien
     assert any(t["thread_id"] == eval_session["thread_id"] and t["source"] == "eval" for t in threads)
     bad = await api_client.post("/api/v1/threads", json={"agent_id": agent_id, "source": "unknown"})
     assert bad.status_code == 422 and bad.json()["code"] == "VALIDATION_FAILED"
+
+
+@pytest.mark.asyncio
+async def test_default_spec_presets__AC_P2_12(api_client) -> None:
+    r = await api_client.post("/api/v1/agents", json={"name": "空白新建 Agent", "description": "无 spec 手动创建"})
+    assert r.status_code == 201, r.text
+    agent_id = r.json()["agent_id"]
+    spec = (await api_client.get(f"/api/v1/agents/{agent_id}/spec")).json()["spec"]
+
+    channels = {c["name"] for c in spec["state"]["channels"]}
+    assert {"messages", "intent", "_route", "approval", "handoff", "tool_results", "retrieved_docs"} <= channels
+    assert {"p_system", "p_greeting"} <= set(spec["prompts"].keys())
+    assert spec["graph"]["entry"] == "reply"
+    assert {n["id"] for n in spec["graph"]["nodes"]} == {"reply", "finish"}
+    assert spec["graph"]["edges"] == [{"from": "reply", "to": "finish"}]
+    # 默认模型必须来自系统支持模型目录（不能是已下线/不存在的模型）
+    catalog = (await api_client.get("/api/v1/platform/models")).json()["models"]
+    catalog_keys = {(m["provider"], m["name"], m.get("base_url", ""), m.get("secret_ref", "")) for m in catalog}
+    assert set(spec["models"].keys()) == {"default", "fast"}
+    for cfg in spec["models"].values():
+        assert (cfg["provider"], cfg["name"], cfg.get("base_url", ""), cfg.get("secret_ref", "")) in catalog_keys
+    # 默认预设可直接通过编译校验
+    v = await api_client.post(f"/api/v1/agents/{agent_id}/spec/validate")
+    assert v.json()["ok"] is True, v.json()

@@ -75,6 +75,8 @@ def collect_sse(client: httpx.Client, method: str, base: str, path: str, body: d
 def main() -> int:
     env = os.environ.copy()
     env["FAKE_MODELS"] = "true"
+    env["LANGFUSE_PUBLIC_KEY"] = ""  # nosec B105 - 显式禁用 Langfuse（离线 e2e）
+    env["LANGFUSE_SECRET_KEY"] = ""  # nosec B105 - 显式禁用 Langfuse（离线 e2e）
     env["INTERNAL_TOKEN"] = TOKEN
     runtime_env = {**env, "RUNTIME_PORT": str(RUNTIME_PORT), "RUNTIME_HOST": "127.0.0.1"}
     server_env = {
@@ -199,7 +201,7 @@ def main() -> int:
         run2 = client.get(f"{SERVER_BASE}/api/v1/runs/{ev2[-1]['run_id']}").json()
         check(run2["output"]["approval"]["approved"] is True, "审批结果写入 state")
         msgs2 = client.get(f"{SERVER_BASE}/api/v1/threads/{s_pub['thread_id']}/messages").json()["messages"]
-        check(len(msgs2) >= 3, f"resume 后台账追加消息（{len(msgs2)}）")
+        check(len(msgs2) >= 2 and any(m.get("role") == "assistant" for m in msgs2), f"resume 后台账含用户/助手消息（{len(msgs2)}）")
 
         # ---- AC-P2-07 state/history/fork
         print("9) state/history/fork（AC-P2-07）")

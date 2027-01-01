@@ -38,6 +38,7 @@ _PY_TYPES: dict[str, Any] = {
 CORE_CHANNELS: list[ChannelDef] = [
     ChannelDef(name="messages", type="messages", reducer="add_messages"),
     ChannelDef(name="_route", type="string"),
+    ChannelDef(name="intent", type="string"),
     ChannelDef(name="approval", type="dict", reducer="merge"),
     ChannelDef(name="handoff", type="dict", reducer="merge"),
     ChannelDef(name="tool_results", type="list", reducer="append"),
@@ -81,12 +82,16 @@ class CompileContext:
         tool_runner: Any,
         retriever_port: Any,
         edges: list[EdgeDef],
+        store: Any = None,
+        checkpointer: Any = None,
     ) -> None:
         self.spec = spec
         self.model_factory = model_factory
         self.tool_runner = tool_runner
         self.retriever_port = retriever_port
         self.edges = edges
+        self.store = store
+        self.checkpointer = checkpointer
         self._tool_cache: dict[str, Any] = {}
 
     # ---- 模型
@@ -105,6 +110,31 @@ class CompileContext:
         return self.model_factory.create(key, self.model_cfg(name))
 
     # ---- 工具
+    def resolve_tool_def(self, tdef: Any) -> Any:
+        """builtin retriever_search：把 spec.retrievers 定义注入工具 config，供执行器直接检索。"""
+        cfg = dict(getattr(tdef, "config", None) or {})
+        if str(cfg.get("builtin") or "") == "retriever_search" and not cfg.get("_resolved_retriever"):
+            rid = str(cfg.get("retriever") or cfg.get("retriever_id") or "").strip()
+            retriever_map = self.spec.retriever_map()
+            if not rid and len(retriever_map) == 1:
+                rid = next(iter(retriever_map))
+            rdef = retriever_map.get(rid)
+            if rdef is not None:
+                cfg.setdefault("retriever", rid)
+                cfg["_resolved_retriever"] = {
+                    "id": rdef.id,
+                    "type": rdef.type,
+                    "config": dict(rdef.config or {}),
+                    "top_k": rdef.top_k,
+                    "min_score": rdef.min_score,
+                    "rerank": rdef.rerank,
+                }
+                try:
+                    return tdef.model_copy(update={"config": cfg})
+                except Exception:  # noqa: BLE001 - 非 pydantic 工具对象时降级原对象
+                    return tdef
+        return tdef
+
     def build_tools(self, tool_ids: list[str]) -> list[Any]:
         tools: list[Any] = []
         tool_map = self.spec.tool_map()
@@ -112,8 +142,9 @@ class CompileContext:
             tdef = tool_map.get(tid)
             if tdef is None:
                 continue
+            resolved = self.resolve_tool_def(tdef)
             if tid not in self._tool_cache:
-                self._tool_cache[tid] = build_langchain_tool(tdef, self.tool_runner)
+                self._tool_cache[tid] = build_langchain_tool(resolved, self.tool_runner)
             tools.append(self._tool_cache[tid])
         return tools
 
@@ -198,6 +229,8 @@ class LangGraphSpecCompiler:
             tool_runner=tool_runner,
             retriever_port=retriever_port,
             edges=graph_def.edges,
+            store=store,
+            checkpointer=checkpointer,
         )
         state_schema = build_state_schema(spec)
         context_schema = build_context_schema(spec)
@@ -311,5 +344,5 @@ class _NoopToolRunner:
 
 
 class _NoopRetriever:
-    async def search(self, retriever: Any, query: str) -> list[dict[str, Any]]:
+    async def search(self, retriever: Any, query: str, *, fusion: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         return []

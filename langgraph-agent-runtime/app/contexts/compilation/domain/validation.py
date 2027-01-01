@@ -21,6 +21,7 @@ SUPPORTED_NODE_TYPES = {
     "handoff",
     "retrieval",
     "end",
+    "deep_agent",
 }
 SUPPORTED_CHANNEL_TYPES = {"messages", "string", "number", "boolean", "object", "list", "dict", "integer"}
 VALID_CHANNEL_REDUCERS = {"", "append", "replace", "merge", "add_messages"}
@@ -115,6 +116,17 @@ def validate_spec(spec: AgentSpec) -> ValidationReport:
         if node.type not in SUPPORTED_NODE_TYPES:
             report.add("error", "NODE_TYPE_UNSUPPORTED", f"{path}.type", f"不支持的节点类型: {node.type}（阶段 1 支持: {sorted(SUPPORTED_NODE_TYPES)}）")
 
+    # ---- tools：AgentSpec 只允许 builtin（runtime 内置执行器）/ http（固定地址 HTTP）
+    supported_tool_types = {"builtin", "http"}
+    for i, tdef in enumerate(spec.tools):
+        if tdef.type not in supported_tool_types:
+            report.add(
+                "error",
+                "TOOL_TYPE_UNSUPPORTED",
+                f"tools[{i}].type",
+                f"不支持的工具类型: {tdef.type}（仅支持 builtin / http；MCP/Skill 请使用 builtin mcp_call/skill_call）",
+            )
+
     # ---- entry
     if not spec.graph.entry:
         report.add("error", "MISSING_ENTRY", "graph.entry", "缺少 graph.entry")
@@ -186,6 +198,79 @@ def validate_spec(spec: AgentSpec) -> ValidationReport:
             rs = node.response_schema
             if not isinstance(rs, dict) or rs.get("type") != "object" or not isinstance(rs.get("properties"), dict):
                 report.add("error", "INVALID_RESPONSE_SCHEMA", f"{path}.response_schema", "response_schema 必须为 type=object 且包含 properties 的 JSON Schema")
+
+    # ---- deep_agent
+    for i, node in enumerate(nodes):
+        if node.type != "deep_agent":
+            continue
+        path = f"graph.nodes[{i}]"
+        if not node.model:
+            report.add("error", "MODEL_REQUIRED", f"{path}.model", "deep_agent 节点必须指定 model")
+        elif node.model not in model_keys:
+            report.add("error", "MODEL_NOT_FOUND", f"{path}.model", f"未定义的模型: {node.model}")
+        if not node.prompt:
+            report.add("error", "MISSING_PROMPT", f"{path}.prompt", "deep_agent 节点必须指定 prompt")
+        elif node.prompt not in prompt_keys:
+            report.add("error", "PROMPT_NOT_FOUND", f"{path}.prompt", f"未定义的提示词: {node.prompt}")
+        sub_names: set[str] = set()
+        for j, sub in enumerate(node.subagents or []):
+            sp = f"{path}.subagents[{j}]"
+            if not isinstance(sub, dict):
+                report.add("error", "INVALID_SUBAGENT", sp, "subagent 必须为对象")
+                continue
+            name = str(sub.get("name") or "").strip()
+            desc = str(sub.get("description") or "").strip()
+            if not name:
+                report.add("error", "SUBAGENT_NAME_REQUIRED", f"{sp}.name", "subagent 缺少 name")
+            elif name in sub_names:
+                report.add("error", "SUBAGENT_NAME_DUPLICATE", f"{sp}.name", f"subagent 名称重复: {name}")
+            else:
+                sub_names.add(name)
+            if not desc:
+                report.add("error", "SUBAGENT_DESCRIPTION_REQUIRED", f"{sp}.description", "subagent 缺少 description")
+            if sub.get("model") and sub.get("model") not in model_keys:
+                report.add("error", "MODEL_NOT_FOUND", f"{sp}.model", f"未定义的模型: {sub.get('model')}")
+            if sub.get("prompt") and sub.get("prompt") not in prompt_keys:
+                report.add("error", "PROMPT_NOT_FOUND", f"{sp}.prompt", f"未定义的提示词: {sub.get('prompt')}")
+            for k, tid in enumerate(sub.get("tools") or []):
+                if tid not in tool_ids:
+                    report.add("error", "TOOL_NOT_FOUND", f"{sp}.tools[{k}]", f"未定义的工具: {tid}")
+        backend = node.backend
+        backend_type = backend if isinstance(backend, str) else (backend or {}).get("type", "state") if isinstance(backend, dict) else "state"
+        if backend_type not in {"state", "store", "filesystem", "composite"}:
+            report.add("error", "BACKEND_UNSUPPORTED", f"{path}.backend", f"不支持的 backend: {backend_type}（阶段 3 支持 state/store/filesystem/composite）")
+        if backend_type == "filesystem":
+            cfg = backend if isinstance(backend, dict) else {}
+            root_dir = str(cfg.get("root_dir") or "").strip()
+            if not root_dir:
+                report.add("error", "FILESYSTEM_ROOT_REQUIRED", f"{path}.backend.root_dir", "filesystem backend 必须显式配置 root_dir 白名单")
+            elif root_dir in {"/", "\\"} or ".." in root_dir:
+                report.add("error", "FILESYSTEM_ROOT_INVALID", f"{path}.backend.root_dir", "root_dir 不能为根目录或包含 ..")
+        for j, perm in enumerate(node.permissions or []):
+            pp = f"{path}.permissions[{j}]"
+            if not isinstance(perm, dict):
+                report.add("error", "INVALID_PERMISSION", pp, "permission 必须为对象")
+                continue
+            ops = perm.get("operations") or []
+            if not ops or any(op not in {"read", "write"} for op in ops):
+                report.add("error", "INVALID_PERMISSION", f"{pp}.operations", "operations 只能包含 read/write")
+            paths = perm.get("paths") or []
+            if not isinstance(paths, list) or not paths:
+                report.add("error", "INVALID_PERMISSION", f"{pp}.paths", "paths 必须为非空数组")
+            if perm.get("mode", "allow") not in {"allow", "deny", "interrupt"}:
+                report.add("error", "INVALID_PERMISSION", f"{pp}.mode", "mode 只能为 allow/deny/interrupt")
+        if node.interrupt_on is not None and not isinstance(node.interrupt_on, dict):
+            report.add("error", "INVALID_INTERRUPT_ON", f"{path}.interrupt_on", "interrupt_on 必须为对象")
+        if node.rubric is not None:
+            if not isinstance(node.rubric, dict):
+                report.add("error", "INVALID_RUBRIC", f"{path}.rubric", "rubric 必须为对象")
+            else:
+                criteria = node.rubric.get("criteria")
+                if not isinstance(criteria, list) or not criteria:
+                    report.add("error", "RUBRIC_CRITERIA_REQUIRED", f"{path}.rubric.criteria", "rubric 必须提供非空 criteria")
+                max_iter = node.rubric.get("max_iterations")
+                if not isinstance(max_iter, int) or isinstance(max_iter, bool) or max_iter <= 0:
+                    report.add("error", "RUBRIC_MAX_ITERATIONS_REQUIRED", f"{path}.rubric.max_iterations", "rubric 必须提供正整数 max_iterations")
 
     # ---- edges
     for i, edge in enumerate(spec.graph.edges):

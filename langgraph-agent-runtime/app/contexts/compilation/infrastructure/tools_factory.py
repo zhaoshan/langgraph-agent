@@ -1,4 +1,4 @@
-"""把 ToolDef 转换为 LangChain StructuredTool（通过 ToolRunnerPort 执行，Phase 1 最小实现）。"""
+"""把 ToolDef 转换为 LangChain StructuredTool（通过 ToolRunnerPort 执行；阶段 3A 由 tools 执行器实现）。"""
 
 from __future__ import annotations
 

@@ -16,6 +16,8 @@ os.environ.setdefault(
     "DATABASE_URL", "postgresql://langgraph:langgraph_dev_password@127.0.0.1:5433/langgraph_agent"
 )
 os.environ.setdefault("INTERNAL_TOKEN", INTERNAL_TOKEN)
+os.environ.setdefault("FAKE_EMBEDDINGS", "true")
+os.environ.setdefault("EMBEDDING_DIMS", "64")
 
 
 def pg_reachable(host: str = "127.0.0.1", port: int = 5433) -> bool:
@@ -33,8 +35,8 @@ requires_postgres = pytest.mark.skipif(not pg_reachable(), reason="local postgre
 async def api_client(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[httpx.AsyncClient]:
     """启动真实 app lifespan（Postgres saver/store）+ 内存/ASGI client（FAKE_MODELS=true）。"""
     monkeypatch.setenv("FAKE_MODELS", "true")
-    monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
-    monkeypatch.delenv("LANGFUSE_SECRET_KEY", raising=False)
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "")
     from app.config import get_settings
 
     get_settings.cache_clear()

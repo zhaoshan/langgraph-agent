@@ -81,12 +81,14 @@ def compile_retrieval(ctx: Any, node: NodeDef) -> tuple[Any, dict[str, Any]]:
         else:
             query = render_template(node.query_from, ctx.render_values(state))
         docs: list[dict[str, Any]] = []
+        fusion = getattr(node, "fusion", None)
+        fusion_cfg = fusion if isinstance(fusion, dict) else None
         for rid in node.retrievers:
             rdef = ctx.spec.retriever_map().get(rid)
             if rdef is None:
                 continue
             try:
-                found = await ctx.retriever_port.search(rdef, query)
+                found = await ctx.retriever_port.search(rdef, query, fusion=fusion_cfg)
                 docs.extend(found)
             except Exception as exc:  # noqa: BLE001 - 检索失败降级不中断主链路
                 ctx.log_warning("retrieval failed", retriever=rid, error=type(exc).__name__)
@@ -104,8 +106,9 @@ def compile_tool(ctx: Any, node: NodeDef) -> tuple[Any, dict[str, Any]]:
             tdef = ctx.spec.tool_map().get(tid)
             if tdef is None:
                 continue
+            resolved = ctx.resolve_tool_def(tdef) if hasattr(ctx, "resolve_tool_def") else tdef
             try:
-                res = await ctx.tool_runner.invoke(tdef, args, state=state)
+                res = await ctx.tool_runner.invoke(resolved, args, state=state)
             except Exception as exc:  # noqa: BLE001 - 工具失败返回结构化错误
                 res = {"error": f"{type(exc).__name__}: {exc}"}
             results.append({"tool_id": tid, "result": res})

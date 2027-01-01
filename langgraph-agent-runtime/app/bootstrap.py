@@ -13,11 +13,17 @@ from app.contexts.compilation.application.use_cases import CompileAgentSpecUseCa
 from app.contexts.compilation.infrastructure.compiler import LangGraphSpecCompiler
 from app.contexts.compilation.infrastructure.model_factory import FakeModelFactory, LangChainModelFactory
 from app.contexts.execution.application.use_cases.runtime_service import RuntimeService
-from app.contexts.execution.infrastructure.connectors import BasicToolRunner, EmptyRetriever
 from app.contexts.execution.infrastructure.engine.langgraph_engine import LangGraphEngine
 from app.contexts.execution.infrastructure.engine.registry import GraphRegistry
 from app.contexts.execution.infrastructure.persistence.memory_repo import InMemoryRuntimeRepository
 from app.contexts.observability.infrastructure.tracer import LangfuseTracer, RecordingTracer
+from app.contexts.tools.application.service import ToolExecutionService
+from app.contexts.tools.infrastructure.builtin_tools import BuiltinToolBackend
+from app.contexts.tools.infrastructure.embeddings import build_embedding_provider, load_embedding_model_config
+from app.contexts.tools.infrastructure.http_tool import HttpToolBackend
+from app.contexts.tools.infrastructure.mcp_tool import McpToolBackend
+from app.contexts.tools.infrastructure.pg_retriever import PgVectorRetriever
+from app.contexts.tools.infrastructure.secret_resolver import EnvSecretResolver
 from app.shared.logging import log_info, setup_logging
 
 
@@ -60,8 +66,26 @@ async def startup(app: Any) -> None:
     await store.setup()
 
     model_factory = FakeModelFactory() if settings.fake_models else LangChainModelFactory()
-    tool_runner = BasicToolRunner()
-    retriever_port = EmptyRetriever()
+    secret_resolver = EnvSecretResolver()
+    embedding_model_row = None
+    if not settings.fake_embeddings:
+        embedding_model_row = await load_embedding_model_config(settings.database_url)
+    embedding_provider = build_embedding_provider(settings, embedding_model_row)
+    retriever_port = PgVectorRetriever(settings.database_url, embedding=embedding_provider)
+    http_tool_backend = HttpToolBackend(secret_resolver)
+    mcp_tool_backend = McpToolBackend(secret_resolver)
+    builtin_tool_backend = BuiltinToolBackend(
+        http_backend=http_tool_backend,
+        secret_resolver=secret_resolver,
+        store=store,
+        retriever_port=retriever_port,
+        mcp_backend=mcp_tool_backend,
+        database_url=settings.database_url,
+        model_factory=model_factory,
+    )
+    tool_runner = ToolExecutionService(
+        backends={"builtin": builtin_tool_backend, "http": http_tool_backend}
+    )
     use_case = CompileAgentSpecUseCase(LangGraphSpecCompiler(), max_cache=settings.compile_cache_size)
     compiler_facade = AgentSpecCompilerFacade(use_case)
     registry = GraphRegistry(

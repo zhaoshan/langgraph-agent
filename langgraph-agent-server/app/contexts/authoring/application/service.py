@@ -23,11 +23,26 @@ from app.contexts.authoring.domain.errors import (
     VersionNotFoundError,
 )
 from app.contexts.authoring.domain.hashing import spec_hash
+from app.contexts.authoring.domain.templates import list_agent_templates as _list_templates
 from app.shared.clock import to_iso
 from app.shared.ids import new_id
 from app.shared.logging import log_info, log_warning
 
 _NEXT_VERSION_KEYS = ("version",)
+_TOOL_OVERRIDE_KEYS = frozenset(
+    {"name", "description", "config", "input_schema", "timeout_seconds", "retry", "consequential", "approval_required"}
+)
+_TOOL_SNAPSHOT_KEYS = (
+    "name",
+    "description",
+    "type",
+    "config",
+    "input_schema",
+    "timeout_seconds",
+    "retry",
+    "consequential",
+    "approval_required",
+)
 
 
 def _semver_tuple(v: str) -> tuple[int, int, int]:
@@ -50,7 +65,12 @@ def _next_version(versions: list[SpecRecord]) -> str:
     return f"{major}.{minor}.{patch + 1}"
 
 
+def _env_ref(name: str) -> str:
+    return "env:" + name
+
+
 def _minimal_spec(agent_id: str, name: str, description: str, tags: list[str]) -> dict[str, Any]:
+    """空白创建时的默认预设：可编译的最小图 + 系统提示/开场白 + 核心状态通道。"""
     return {
         "schema_version": "1.0",
         "agent": {
@@ -60,10 +80,66 @@ def _minimal_spec(agent_id: str, name: str, description: str, tags: list[str]) -
             "tags": tags,
             "default_language": "zh-CN",
         },
-        "models": {"default": {"provider": "openai", "name": "gpt-4.1-mini", "temperature": 0.2, "max_tokens": 2048}},
-        "prompts": {},
-        "state": {"channels": [{"name": "messages", "type": "messages", "reducer": "add_messages"}]},
-        "graph": {"entry": "", "recursion_limit": 25, "nodes": [], "edges": []},
+        "models": {
+            "default": {
+                "provider": "deepseek",
+                "name": "deepseek-flash",
+                "temperature": 0.2,
+                "max_tokens": 4096,
+                "base_url": "https://api.deepseek.com",
+                "secret_ref": _env_ref("LLM_DEEPSEEK_API_KEY"),
+            },
+            "fast": {
+                "provider": "deepseek",
+                "name": "deepseek-flash",
+                "temperature": 0,
+                "max_tokens": 4096,
+                "base_url": "https://api.deepseek.com",
+                "secret_ref": _env_ref("LLM_DEEPSEEK_API_KEY"),
+            },
+        },
+        "prompts": {
+            "p_system": {
+                "name": "系统提示",
+                "template": "你是 {{agent_name}} 的智能助手。请基于对话上下文准确、简洁地回答用户问题；不确定时明确说明，不要编造。用户语言：{{locale}}。",
+                "variables": ["agent_name", "locale"],
+            },
+            "p_greeting": {
+                "name": "开场白",
+                "template": "您好，我是 {{agent_name}}，请问有什么可以帮您？",
+                "variables": ["agent_name"],
+            },
+        },
+        "state": {
+            "channels": [
+                {"name": "messages", "type": "messages", "reducer": "add_messages", "description": "对话历史"},
+                {"name": "intent", "type": "string", "description": "路由结果（router/condition 写入）"},
+                {"name": "_route", "type": "string", "description": "内部路由提示（router/condition 写入）"},
+                {"name": "approval", "type": "object", "reducer": "merge", "default": {}, "description": "人工审批结果（human 节点写入）"},
+                {"name": "handoff", "type": "object", "reducer": "merge", "default": {}, "description": "转人工信息（handoff 节点写入）"},
+                {"name": "tool_results", "type": "list", "reducer": "append", "default": [], "description": "工具执行结果（tool 节点写入）"},
+                {"name": "retrieved_docs", "type": "list", "reducer": "replace", "default": [], "description": "检索证据（retrieval 节点写入）"},
+            ],
+            "context_schema": {
+                "fields": [
+                    {"name": "tenant_id", "type": "string"},
+                    {"name": "user_id", "type": "string"},
+                    {"name": "channel", "type": "string"},
+                    {"name": "locale", "type": "string", "default": "zh-CN"},
+                    {"name": "request_id", "type": "string"},
+                ]
+            },
+        },
+        "graph": {
+            "entry": "reply",
+            "recursion_limit": 25,
+            "nodes": [
+                {"id": "reply", "type": "llm", "title": "默认回复", "model": "default", "prompt": "p_system"},
+                {"id": "finish", "type": "end", "title": "结束"},
+            ],
+            "edges": [{"from": "reply", "to": "finish"}],
+        },
+        "tools": [],
         "runtime": {"durability": "async", "recursion_limit": 25, "run_timeout_seconds": 120, "max_concurrency": 4},
     }
 
@@ -85,10 +161,128 @@ class AuthoringService:
         repo: AuthoringRepositoryPort,
         runtime: RuntimeGatewayPort,
         lock: PublishLockPort,
+        tool_catalog: Any = None,
     ) -> None:
         self._repo = repo
         self._runtime = runtime
         self._lock = lock
+        self._tool_catalog = tool_catalog
+
+    async def resolve_tools(self, spec: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
+        """解析 spec.tools 中的平台工具引用（ref/ref_version/overrides）为发布/运行快照。"""
+        resolved = copy.deepcopy(spec) if isinstance(spec, dict) else {}
+        tools = resolved.get("tools")
+        findings: list[dict[str, Any]] = []
+        refs: list[dict[str, Any]] = []
+        if not isinstance(tools, list):
+            return resolved, findings, refs
+        for idx, tool in enumerate(tools):
+            if not isinstance(tool, dict) or not tool.get("ref"):
+                continue
+            path = f"tools[{idx}]"
+            ref_id = str(tool.get("ref") or "").strip()
+            raw_version = tool.get("ref_version")
+            try:
+                ref_version = int(raw_version) if raw_version is not None else None
+            except (TypeError, ValueError):
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "TOOL_REF_VERSION_INVALID",
+                        "path": f"{path}.ref_version",
+                        "message": f"ref_version 非法: {raw_version}",
+                    }
+                )
+                continue
+            raw_overrides = tool.get("overrides")
+            overrides: dict[str, Any] = raw_overrides if isinstance(raw_overrides, dict) else {}
+            denied = sorted(k for k in overrides if k not in _TOOL_OVERRIDE_KEYS)
+            if denied:
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "TOOL_REF_OVERRIDE_DENIED",
+                        "path": f"{path}.overrides",
+                        "message": f"不允许覆盖平台工具字段: {', '.join(denied)}",
+                    }
+                )
+            if self._tool_catalog is None or not ref_id:
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "TOOL_REF_NOT_FOUND",
+                        "path": f"{path}.ref",
+                        "message": f"工具引用无法解析: {ref_id or '(empty)'}",
+                    }
+                )
+                continue
+            platform = await self._tool_catalog.resolve_tool(ref_id, ref_version)
+            latest = await self._tool_catalog.get_tool(ref_id)
+            if platform is None:
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "TOOL_REF_NOT_FOUND",
+                        "path": f"{path}.ref",
+                        "message": f"引用的平台工具不存在或版本不可用: {ref_id}@{ref_version if ref_version is not None else 'latest'}",
+                    }
+                )
+                continue
+            base: dict[str, Any] = {k: platform.get(k) for k in _TOOL_SNAPSHOT_KEYS}
+            base.setdefault("config", {})
+            base.setdefault("input_schema", {})
+            merged = copy.deepcopy(base)
+            applied: list[str] = []
+            for key, value in overrides.items():
+                if key not in _TOOL_OVERRIDE_KEYS:
+                    continue
+                if key == "config" and isinstance(value, dict) and isinstance(base.get("config"), dict):
+                    merged["config"] = {**base["config"], **value}
+                else:
+                    merged[key] = copy.deepcopy(value)
+                applied.append(key)
+            resolved_version = int(platform.get("version") or 1)
+            latest_version = int(latest.get("version") or resolved_version) if latest else resolved_version
+            out_tool: dict[str, Any] = {
+                "id": str(tool.get("id") or ref_id),
+                **merged,
+                "x-source": {
+                    "tool_id": ref_id,
+                    "version": resolved_version,
+                    "overrides": sorted(applied),
+                },
+            }
+            tools[idx] = out_tool
+            refs.append(
+                {
+                    "id": out_tool["id"],
+                    "ref": ref_id,
+                    "ref_version": ref_version,
+                    "resolved_version": resolved_version,
+                    "latest_version": latest_version,
+                    "update_available": latest_version > resolved_version,
+                }
+            )
+        resolved["tools"] = tools
+        return resolved, findings, refs
+
+    async def resolve_spec_for_execution(self, spec: dict[str, Any]) -> dict[str, Any]:
+        resolved, _, _ = await self.resolve_tools(spec)
+        return resolved
+
+    async def resolve_agent_tools(self, agent_id: str) -> dict[str, Any]:
+        draft = await self._get_draft_record(agent_id)
+        resolved, findings, refs = await self.resolve_tools(draft.spec)
+        return {
+            "agent_id": agent_id,
+            "spec": resolved,
+            "findings": findings,
+            "tool_refs": refs,
+            "spec_hash": spec_hash(resolved),
+        }
+
+    async def list_agent_templates(self) -> list[dict[str, Any]]:
+        return _list_templates()
 
     # ------------------------------------------------------------ agents
     async def create_agent(
@@ -237,13 +431,20 @@ class AuthoringService:
 
     async def validate_agent(self, agent_id: str) -> dict[str, Any]:
         draft = await self._get_draft_record(agent_id)
-        result = await self._runtime.validate_spec(draft.spec)
+        resolved, ref_findings, _ = await self.resolve_tools(draft.spec)
+        result = await self._runtime.validate_spec(resolved)
+        if ref_findings:
+            findings = [*ref_findings, *(result.get("findings") or [])]
+            errors = [f for f in findings if f.get("severity") == "error"]
+            warnings = [f for f in findings if f.get("severity") == "warning"]
+            result = {**result, "ok": not errors and bool(result.get("ok")), "findings": findings, "errors": errors, "warnings": warnings}
         await self._repo.update_validation(draft.spec_id, result)
         return {**result, "agent_id": agent_id, "spec_hash": result.get("spec_hash") or draft.spec_hash}
 
     async def audit_agent(self, agent_id: str) -> dict[str, Any]:
         draft = await self._get_draft_record(agent_id)
-        findings = audit_spec(draft.spec)
+        resolved, ref_findings, _ = await self.resolve_tools(draft.spec)
+        findings = [*ref_findings, *audit_spec(resolved)]
         audit_id = await self._repo.save_audit(agent_id, draft.spec_hash, "audit", findings)
         errors = [f for f in findings if f.get("severity") == "error"]
         return {
@@ -262,9 +463,11 @@ class AuthoringService:
             raise AgentNotFoundError(f"Agent 不存在: {agent_id}")
         async with self._lock.acquire(agent_id):
             draft = await self._get_draft_record(agent_id)
-            compile_result = await self._runtime.compile_spec(draft.spec)
-            findings = compile_result.get("findings") or []
-            if not compile_result.get("ok", False):
+            resolved, ref_findings, _ = await self.resolve_tools(draft.spec)
+            compile_result = await self._runtime.compile_spec(resolved)
+            findings = [*ref_findings, *(compile_result.get("findings") or [])]
+            ref_errors = [f for f in ref_findings if f.get("severity") == "error"]
+            if ref_errors or not compile_result.get("ok", False):
                 log_warning("authoring", "publish blocked by compile errors", agent=agent_id, findings=len(findings))
                 raise PublishBlockedError("编译校验未通过，发布被拒绝", findings=findings)
             if version is not None:
@@ -276,20 +479,21 @@ class AuthoringService:
             else:
                 existing = await self._repo.list_versions(agent_id)
                 target_version = _next_version(existing)
-            # 先推 runtime 加载（成功后再切库指针，失败不改状态）
-            await self._runtime.load_agent(agent_id, target_version, draft.spec, mode="published")
-            audit_findings = audit_spec(draft.spec)
+            # 先推 runtime 加载（成功后再切库指针，失败不改状态）；已发布版本保存解析后的快照
+            resolved_hash = spec_hash(resolved)
+            await self._runtime.load_agent(agent_id, target_version, resolved, mode="published")
+            audit_findings = [*ref_findings, *audit_spec(resolved)]
             compiler_version = str(compile_result.get("compiler_version") or "")
             stored = await self._repo.publish_version(
                 agent_id=agent_id,
                 version=target_version,
-                spec=draft.spec,
-                spec_hash=draft.spec_hash,
+                spec=resolved,
+                spec_hash=resolved_hash,
                 compiler_version=compiler_version,
                 created_by=published_by,
                 validation={"findings": findings},
             )
-            await self._repo.save_audit(agent_id, draft.spec_hash, "publish", audit_findings)
+            await self._repo.save_audit(agent_id, resolved_hash, "publish", audit_findings)
             pointer = await self._repo.get_pointer(agent_id)
             log_info("authoring", "published", agent=agent_id, version=target_version)
             return {

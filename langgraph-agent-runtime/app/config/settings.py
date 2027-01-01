@@ -74,6 +74,15 @@ class Settings(BaseSettings):
     default_recursion_limit: int = 25
     compile_cache_size: int = 32
 
+    # Embedding（知识库检索 query embedding；OpenAI 兼容 /embeddings 端点）
+    fake_embeddings: bool = False
+    embedding_model: str = ""
+    embedding_base_url: str = ""
+    embedding_secret_ref: str = ""
+    embedding_api_key: str = ""
+    embedding_dims: int = 2048
+    embedding_timeout_seconds: float = 20.0
+
     # LLM provider 凭据由 LangChain 从环境变量读取（如 OPENAI_API_KEY / OPENAI_BASE_URL /
     # ANTHROPIC_API_KEY 等），通过 load_dotenv 装载进 os.environ；无需在 Settings 中重复声明。
 

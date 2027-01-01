@@ -29,6 +29,8 @@ class ModelConfig(_Base):
     name: str = "gpt-4.1-mini"
     temperature: float = 0.2
     max_tokens: int | None = 2048
+    base_url: str = ""
+    secret_ref: str = ""
     fallbacks: list[dict[str, Any]] = Field(default_factory=list)
 
 
@@ -116,6 +118,15 @@ class NodeDef(_Base):
     result_channel: str | None = None
     tags: list[str] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
+    # Deep Agent 节点配置（阶段 3D；全部可选，默认安全）
+    subagents: list[dict[str, Any]] = Field(default_factory=list)
+    backend: Any = "state"
+    permissions: list[dict[str, Any]] = Field(default_factory=list)
+    skills: list[Any] = Field(default_factory=list)
+    memory: list[Any] = Field(default_factory=list)
+    planning: Any = True
+    interrupt_on: Any = Field(default_factory=dict)
+    rubric: dict[str, Any] | None = None
 
 
 class GraphDef(_Base):

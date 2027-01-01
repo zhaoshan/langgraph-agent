@@ -36,6 +36,7 @@ class GraphInstance:
     mermaid: str = ""
     findings: list[dict[str, Any]] = field(default_factory=list)
     loaded_at: str = ""
+    recursion_limit: int | None = None
 
 
 @dataclass

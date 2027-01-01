@@ -46,6 +46,7 @@ function setupFetch(extra: Parameters<typeof installFetch>[0] = []) {
   return installFetch([
     ...extra,
     { method: 'GET', match: `/agents/${AGENT_ID}`, handler: () => ({ body: detail }) },
+    { method: 'GET', match: /\/threads\?agent_id=agt_pg$/, handler: () => ({ body: { threads: [{ session_id: 'ses_1', thread_id: 'thr_1', agent_id: AGENT_ID, agent_version: 'draft', mode: 'draft', source: 'manual', status: 'active', created_at: '2026-01-01T03:00:00Z' }] } }) },
     { method: 'POST', match: '/api/v1/threads', handler: () => ({ status: 201, body: { session_id: 'ses_1', thread_id: 'thr_1', agent_id: AGENT_ID, agent_version: 'draft', mode: 'draft', source: 'manual', status: 'active', created_at: 't' } }) },
     { method: 'GET', match: '/threads/thr_1/state', handler: () => ({ body: { thread_id: 'thr_1', checkpoint_id: 'cp-1', values: { intent: 'knowledge', messages: [] }, next: [], interrupts: [] } }) },
     { method: 'GET', match: '/threads/thr_1/history', handler: () => ({ body: { history: [{ thread_id: 'thr_1', checkpoint_id: 'cp-1', values: {}, next: ['intent_router'], interrupts: [], metadata: { step: 1 } }] } }) },
@@ -89,7 +90,9 @@ describe('PlaygroundPage 试跑', () => {
     fireEvent.click(screen.getByTestId('chat-send'))
     await waitFor(() => expect(screen.getByTestId('chat-messages')).toHaveTextContent('echo:你好'))
     expect(screen.getByTestId('timeline')).toHaveTextContent('intent_router')
+    fireEvent.click(screen.getByTestId('pg-tab-state'))
     await waitFor(() => expect(screen.getByTestId('state-json')).toHaveTextContent('intent'))
+    fireEvent.click(screen.getByTestId('pg-tab-trace'))
     expect(screen.getByTestId('trace-json')).toHaveTextContent('run_1')
 
     // interrupt 表单 → resume
@@ -112,6 +115,7 @@ describe('PlaygroundPage 试跑', () => {
       onEvent(ev('run_fork', 'thr_1', 'run.completed', { status: 'success', output: { messages: [{ role: 'assistant', content: 'forked-run' }] } }))
     })
     renderPage()
+    fireEvent.click(screen.getByTestId('pg-tab-history'))
     await waitFor(() => expect(screen.getByTestId('history-list')).toHaveTextContent('cp-1'))
     fireEvent.click(screen.getByTestId('fork-select-0'))
     fireEvent.click(screen.getByTestId('fork-submit'))
@@ -119,5 +123,72 @@ describe('PlaygroundPage 试跑', () => {
     const call = streamMock.mock.calls[0]
     expect(String(call[0])).toContain('/threads/thr_1/runs')
     expect(call[1]).toMatchObject({ input: null })
+  })
+})
+
+
+describe('PlaygroundPage Deep Agent 事件', () => {
+  beforeEach(() => {
+    seq = 0
+    streamMock.mockReset()
+  })
+
+  it('AC-P3E-03: 展示 subagent.start/delta/end 与 todo.updated 事件', async () => {
+    setupFetch()
+    streamMock.mockImplementation(async (_path: string, _body: unknown, onEvent: (e: SSEEnvelope) => void) => {
+      onEvent(ev('run_da', 'thr_1', 'run.created', { status: 'pending' }))
+      onEvent(ev('run_da', 'thr_1', 'subagent.start', { parent_node: 'research', subagent: 'web_researcher', ns: 'research:task' }))
+      onEvent(ev('run_da', 'thr_1', 'subagent.delta', { parent_node: 'research', subagent: 'web_researcher', delta: '检索公开资料中…' }))
+      onEvent(ev('run_da', 'thr_1', 'custom', { type: 'todo.updated', todos: [{ id: '1', content: '检索资料', status: 'completed' }, { id: '2', content: '撰写报告', status: 'in_progress' }] }))
+      onEvent(ev('run_da', 'thr_1', 'subagent.end', { parent_node: 'research', subagent: 'web_researcher', status: 'done', output: '已返回来源摘要' }))
+      onEvent(ev('run_da', 'thr_1', 'run.completed', { status: 'success', output: { messages: [{ role: 'assistant', content: 'done' }] } }))
+    })
+    renderPage()
+    await waitFor(() => expect(screen.getByText(/thread=thr_1/)).toBeInTheDocument())
+    fireEvent.change(screen.getByTestId('chat-input'), { target: { value: '启动 deep agent' } })
+    fireEvent.click(screen.getByTestId('chat-send'))
+    fireEvent.click(screen.getByTestId('pg-tab-agents'))
+    await waitFor(() => expect(screen.getByTestId('subagent-list')).toHaveTextContent('web_researcher'))
+    expect(screen.getByTestId('subagent-list')).toHaveTextContent('已返回来源摘要')
+    expect(screen.getByTestId('subagent-list')).toHaveTextContent('ns=research:task')
+    await waitFor(() => expect(screen.getByTestId('todo-list')).toHaveTextContent('撰写报告'))
+    expect(screen.getByTestId('todo-list')).toHaveTextContent('in_progress')
+  })
+})
+
+describe('PlaygroundPage 历史会话与检查器布局', () => {
+  beforeEach(() => {
+    seq = 0
+    streamMock.mockReset()
+  })
+
+  it('AC-FE-16: 左侧展示当前 Agent 历史会话，点击切换并加载消息；右侧检查器缩窄', async () => {
+    setupFetch([
+      {
+        method: 'GET',
+        match: /\/threads\?agent_id=agt_pg$/,
+        handler: () => ({
+          body: {
+            threads: [
+              { session_id: 'ses_old', thread_id: 'thr_old', agent_id: AGENT_ID, agent_version: '1.0.0', mode: 'published', source: 'manual', status: 'active', created_at: '2026-01-01T02:00:00Z' },
+              { session_id: 'ses_1', thread_id: 'thr_1', agent_id: AGENT_ID, agent_version: 'draft', mode: 'draft', source: 'manual', status: 'active', created_at: '2026-01-01T03:00:00Z' },
+            ],
+          },
+        }),
+      },
+      { method: 'GET', match: '/threads/thr_old/messages', handler: () => ({ body: { thread_id: 'thr_old', messages: [{ role: 'user', content: '旧会话问题' }, { role: 'assistant', content: '旧会话回答' }] } }) },
+      { method: 'GET', match: '/threads/thr_old/state', handler: () => ({ body: { thread_id: 'thr_old', checkpoint_id: 'cp-old', values: { intent: 'account' }, next: [], interrupts: [] } }) },
+      { method: 'GET', match: '/threads/thr_old/history', handler: () => ({ body: { history: [] } }) },
+    ])
+    renderPage()
+    await waitFor(() => expect(screen.getByTestId('playground-sessions')).toHaveTextContent('thr_old'))
+    expect(screen.getByTestId('playground-sessions')).toHaveTextContent('thr_1')
+    expect(screen.getByTestId('playground-inspector').className).toContain('lg:w-[480px]')
+
+    fireEvent.click(screen.getByTestId('session-item-thr_old'))
+    await waitFor(() => expect(screen.getByTestId('chat-messages')).toHaveTextContent('旧会话回答'))
+    expect(screen.getByTestId('chat-messages')).toHaveTextContent('旧会话问题')
+    expect(screen.getByText(/thread=thr_old/)).toBeInTheDocument()
+    expect(screen.getByTestId('session-item-thr_old')).toHaveAttribute('aria-current', 'true')
   })
 })

@@ -74,6 +74,21 @@ class Settings(BaseSettings):
     # 发布锁 TTL（秒）
     publish_lock_ttl_seconds: int = 30
 
+    # 系统支持模型目录种子（JSON 数组；首次启动目录为空时写入；空则使用内置默认目录）
+    supported_models_seed: str = Field(
+        default="",
+        validation_alias=AliasChoices("SUPPORTED_MODELS_SEED", "SUPPORTED_MODELS_SEED_JSON"),
+    )
+
+    # Embedding（知识库导入/查询；OpenAI 兼容 /embeddings 端点）
+    fake_embeddings: bool = False
+    embedding_model: str = ""
+    embedding_base_url: str = ""
+    embedding_secret_ref: str = ""
+    embedding_api_key: str = ""
+    embedding_dims: int = 2048
+    embedding_timeout_seconds: float = 20.0
+
 
 @lru_cache
 def get_settings() -> Settings:

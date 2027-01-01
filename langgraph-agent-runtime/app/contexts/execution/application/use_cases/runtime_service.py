@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from typing import Any
 
 from app.contexts.execution.application.ports import (
@@ -213,7 +214,7 @@ class RuntimeService:
                         stream_input=stream_input,
                         context=context,
                         trace_config=trace_config,
-                        recursion_limit=self._default_recursion_limit,
+                        recursion_limit=instance.recursion_limit or self._default_recursion_limit,
                     )
                     try:
                         async for ev in gen:
@@ -278,6 +279,7 @@ class RuntimeService:
                             trace_id=run.run_id,
                         )
                     )
+                    self._flush_tracer()
                     yield mk_event(
                         "run.status",
                         {
@@ -312,6 +314,7 @@ class RuntimeService:
                         trace_id=run.run_id,
                     )
                     self._tracer.record_summary(summary)
+                    self._flush_tracer()
                     yield mk_event(
                         "run.completed",
                         {
@@ -392,7 +395,14 @@ class RuntimeService:
             "mermaid": instance.mermaid,
             "findings": instance.findings,
             "loaded_at": instance.loaded_at,
+            "recursion_limit": instance.recursion_limit,
         }
+
+    def _flush_tracer(self) -> None:
+        flush = getattr(self._tracer, "flush", None)
+        if callable(flush):
+            with suppress(Exception):
+                flush()
 
     @staticmethod
     def _is_empty_reply(output: Any) -> bool:

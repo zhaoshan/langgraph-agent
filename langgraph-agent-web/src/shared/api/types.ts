@@ -21,7 +21,24 @@ export interface ModelCfg {
   name?: string
   temperature?: number
   max_tokens?: number
+  base_url?: string
+  secret_ref?: string
   [key: string]: unknown
+}
+
+export interface SupportedModel {
+  id: string
+  provider: string
+  name: string
+  label: string
+  description?: string
+  default_temperature: number
+  default_max_tokens: number
+  enabled: boolean
+  base_url?: string
+  secret_ref?: string
+  created_at?: string
+  updated_at?: string
 }
 
 export interface PromptCfg {
@@ -76,6 +93,8 @@ export interface SpecEdge {
   to?: string | BranchRule[]
   when?: string
   default?: string
+  /** 线条类型（bezier 为默认；smoothstep / straight / step） */
+  type?: string
   [key: string]: unknown
 }
 
@@ -87,8 +106,13 @@ export interface ToolDef {
   config?: Record<string, unknown>
   input_schema?: Record<string, unknown>
   timeout_seconds?: number | null
+  retry?: Record<string, unknown> | null
   consequential?: boolean
   approval_required?: boolean
+  enabled?: boolean
+  ref?: string
+  ref_version?: number | null
+  overrides?: Record<string, unknown>
   [key: string]: unknown
 }
 
@@ -98,9 +122,14 @@ export interface AgentSpecDoc {
   models?: Record<string, ModelCfg>
   prompts?: Record<string, PromptCfg>
   state?: { channels?: StateChannel[]; context_schema?: Record<string, unknown>; [key: string]: unknown }
-  graph?: { entry?: string; recursion_limit?: number | null; nodes?: SpecNode[]; edges?: SpecEdge[]; [key: string]: unknown }
+  graph?: { entry?: string; entry_edge_type?: string; recursion_limit?: number | null; nodes?: SpecNode[]; edges?: SpecEdge[]; [key: string]: unknown }
   tools?: ToolDef[]
   middleware?: Array<{ type: string; [key: string]: unknown }>
+  retrievers?: Array<Record<string, unknown>>
+  memory?: Record<string, unknown>
+  interrupts?: Record<string, unknown>
+  guardrails?: Record<string, unknown>
+  metadata?: Record<string, unknown>
   runtime?: { durability?: string; recursion_limit?: number | null; run_timeout_seconds?: number; max_concurrency?: number; [key: string]: unknown }
   [key: string]: unknown
 }

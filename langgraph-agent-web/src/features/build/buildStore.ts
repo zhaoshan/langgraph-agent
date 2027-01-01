@@ -22,7 +22,7 @@ interface BuildState {
   saveDraft: () => Promise<void>
   validate: () => Promise<void>
   audit: () => Promise<void>
-  publish: () => Promise<void>
+  publish: (version?: string) => Promise<void>
   reset: () => void
 }
 
@@ -39,7 +39,7 @@ export const useBuildStore = create<BuildState>((set, get) => ({
   spec: emptySpec,
   baseHash: '',
   version: 'draft',
-  loading: false,
+  loading: true,
   busy: false,
   message: '',
   error: '',
@@ -53,7 +53,7 @@ export const useBuildStore = create<BuildState>((set, get) => ({
       spec: emptySpec,
       baseHash: '',
       version: 'draft',
-      loading: false,
+      loading: true,
       busy: false,
       message: '',
       error: '',
@@ -119,11 +119,11 @@ export const useBuildStore = create<BuildState>((set, get) => ({
       set({ busy: false, error: errText(e) })
     }
   },
-  publish: async () => {
+  publish: async (version?: string) => {
     const { agentId } = get()
     set({ busy: true, error: '', message: '' })
     try {
-      const published = await publishAgent(agentId)
+      const published = await publishAgent(agentId, version)
       const detail = await getAgent(agentId)
       set({ busy: false, detail, dirty: false, message: `已发布版本 ${published.version}` })
     } catch (e) {

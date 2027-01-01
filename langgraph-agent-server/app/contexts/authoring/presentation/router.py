@@ -27,6 +27,11 @@ async def list_agents(request: Request, _: AuthContext = Depends(require("agent:
     return {"agents": await _svc(request).list_agents()}
 
 
+@router.get("/agent-templates", summary="预置 Agent 模板库")
+async def list_agent_templates(request: Request, _: AuthContext = Depends(require("agent:read"))) -> dict[str, Any]:
+    return {"templates": await _svc(request).list_agent_templates()}
+
+
 @router.post("/agents", status_code=201)
 async def create_agent(
     body: CreateAgentRequest, request: Request, auth: AuthContext = Depends(require("agent:write"))
@@ -122,6 +127,13 @@ async def diff_agent(
     _: AuthContext = Depends(require("agent:read")),
 ) -> dict[str, Any]:
     return await _svc(request).diff(agent_id, from_version=from_version, to_version=to_version)
+
+
+@router.post("/agents/{agent_id}/spec/resolve-tools", summary="解析草稿中的平台工具引用")
+async def resolve_tool_refs(
+    agent_id: str, request: Request, _: AuthContext = Depends(require("agent:read"))
+) -> dict[str, Any]:
+    return await _svc(request).resolve_agent_tools(agent_id)
 
 
 @router.get("/agents/{agent_id}/layout/{graph_id}")

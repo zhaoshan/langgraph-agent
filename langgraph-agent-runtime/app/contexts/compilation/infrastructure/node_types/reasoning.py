@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.types import Command, interrupt
 
 from app.contexts.compilation.domain.expressions import evaluate_condition, extract_keywords
@@ -15,6 +15,24 @@ from app.contexts.compilation.infrastructure.node_types.common import dynamic_py
 from app.contexts.compilation.infrastructure.rendering import last_user_text, render_template
 
 
+def _evidence_block(state: dict[str, Any]) -> str:
+    docs = state.get("retrieved_docs")
+    if not isinstance(docs, list) or not docs:
+        return ""
+    lines: list[str] = []
+    for idx, doc in enumerate(docs[:6]):
+        if not isinstance(doc, dict):
+            continue
+        content = str(doc.get("content") or "").strip()
+        if not content:
+            continue
+        source = str(doc.get("source") or doc.get("document_title") or doc.get("document_id") or "")
+        lines.append(f"[{idx + 1}] 来源: {source}\n{content[:1200]}")
+    if not lines:
+        return ""
+    return "以下是本轮检索到的知识库证据，请优先依据这些内容回答，并注明来源：\n" + "\n\n".join(lines)
+
+
 def compile_agent(ctx: Any, node: NodeDef) -> tuple[Any, dict[str, Any]]:
     from langchain.agents import create_agent
 
@@ -22,20 +40,25 @@ def compile_agent(ctx: Any, node: NodeDef) -> tuple[Any, dict[str, Any]]:
     tools = ctx.build_tools(node.tools)
     middlewares = build_middlewares(ctx.spec, node, ctx.model_factory)
     prompt = ctx.spec.prompts.get(node.prompt or "")
-    system_text = ctx.render_static(prompt.template) if prompt else ""
+    prompt_template = prompt.template if prompt else ""
     agent = create_agent(
         model=model,
         tools=tools,
-        system_prompt=system_text or None,
+        system_prompt=None,
         middleware=middlewares,
         name=node.id,
     )
 
     async def fn(state: dict[str, Any]) -> dict[str, Any]:
         prev = list(state.get("messages", []) or [])
-        result = await agent.ainvoke({"messages": prev})
+        system_text = render_template(prompt_template, ctx.render_values(state)) if prompt_template else ""
+        evidence = _evidence_block(state)
+        if evidence:
+            system_text = f"{system_text}\n\n{evidence}" if system_text else evidence
+        input_messages: list[Any] = ([SystemMessage(content=system_text)] if system_text else []) + prev
+        result = await agent.ainvoke({"messages": input_messages})
         msgs = result.get("messages", [])
-        new_msgs = msgs[len(prev) :]
+        new_msgs = msgs[len(input_messages) :]
         return {"messages": new_msgs} if new_msgs else {}
 
     return fn, node_options(node)

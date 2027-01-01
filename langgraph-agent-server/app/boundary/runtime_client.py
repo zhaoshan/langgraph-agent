@@ -116,6 +116,18 @@ class RuntimeClient:
     async def cancel_run(self, run_id: str) -> dict[str, Any]:
         return await self._request("POST", f"/internal/v1/runs/{run_id}/cancel")
 
+    async def store_items(self, namespace: str, query: str = "", limit: int = 20) -> dict[str, Any]:
+        from urllib.parse import urlencode
+
+        qs = urlencode({"namespace": namespace, "query": query, "limit": limit})
+        return await self._request("GET", f"/internal/v1/store/items?{qs}")
+
+    async def store_delete(self, namespace: str, key: str) -> dict[str, Any]:
+        from urllib.parse import urlencode
+
+        qs = urlencode({"namespace": namespace, "key": key})
+        return await self._request("DELETE", f"/internal/v1/store/items?{qs}")
+
     async def get_run(self, run_id: str) -> dict[str, Any]:
         return await self._request("GET", f"/internal/v1/runs/{run_id}")
 

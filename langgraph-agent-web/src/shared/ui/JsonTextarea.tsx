@@ -24,7 +24,7 @@ export function JsonTextarea({
     <div className="flex flex-col gap-1">
       <textarea
         data-testid={testId}
-        className={`w-full rounded-md border px-2 py-1 font-mono text-[12px] ${invalid ? 'border-rose-400 bg-rose-50' : 'border-[var(--line)] bg-white'}`}
+        className={`w-full rounded-md border px-2 py-1 font-mono text-[13px] ${invalid ? 'border-rose-400 bg-rose-50' : 'border-[var(--line)] bg-white'}`}
         rows={rows}
         value={text}
         onChange={(e) => {
@@ -38,7 +38,7 @@ export function JsonTextarea({
           }
         }}
       />
-      {invalid ? <span className="text-[11px] text-rose-600">JSON 格式无效</span> : null}
+      {invalid ? <span className="text-[12px] text-rose-600">JSON 格式无效</span> : null}
     </div>
   )
 }

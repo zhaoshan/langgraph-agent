@@ -98,7 +98,7 @@ def test_invalid_spec_findings__AC_P1_02() -> None:
     # 5) 提示词引用不存在 + 不支持节点类型
     bad = copy.deepcopy(base)
     bad["graph"]["nodes"][2]["prompt"] = "p_missing"
-    bad["graph"]["nodes"].append({"id": "deep", "type": "deep_agent", "title": "未支持"})
+    bad["graph"]["nodes"].append({"id": "unknown", "type": "unsupported_node", "title": "未支持"})
     res = compile_dict(bad)
     assert res.ok is False
     codes = {f.code for f in res.errors}
@@ -124,3 +124,23 @@ def test_condition_expression_evaluator() -> None:
     assert validate_condition_syntax("1 == = 2") is not None
     kws = extract_keywords("用户明确要求转人工或投诉")
     assert "人工" in kws and "投诉" in kws
+
+
+def test_compiler_core_channels_presets__AC_P1_01() -> None:
+    from app.contexts.compilation.domain.spec import AgentSpec as SpecModel
+    from app.contexts.compilation.infrastructure.compiler import CORE_CHANNELS, build_state_schema
+
+    names = {c.name for c in CORE_CHANNELS}
+    assert {"messages", "intent", "_route", "approval", "handoff", "tool_results", "retrieved_docs"} <= names
+    schema = build_state_schema(SpecModel.model_validate(load_spec()))
+    assert "intent" in schema.__annotations__
+
+
+def test_tool_type_only_builtin_or_http__AC_P1_02() -> None:
+    bad = load_spec()
+    bad["tools"][0]["type"] = "mcp"
+    res = compile_dict(bad)
+    assert res.ok is False
+    finding = next(f for f in res.errors if f.code == "TOOL_TYPE_UNSUPPORTED")
+    assert finding.path == "tools[0].type"
+
