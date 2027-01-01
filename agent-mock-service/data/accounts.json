@@ -1,0 +1,49 @@
+[
+  {
+    "customer_id": "cus_001",
+    "name": "张先生",
+    "level": "普通会员",
+    "status": "active",
+    "balance": 1280.5,
+    "points": 320,
+    "orders": [
+      {
+        "order_id": "ord_001",
+        "product": "智能客服年度套餐",
+        "amount": 299.0,
+        "paid_amount": 299.0,
+        "refunded_amount": 0.0,
+        "status": "paid",
+        "created_at": "2026-01-01T08:00:00Z"
+      },
+      {
+        "order_id": "ord_002",
+        "product": "增值服务包（季度）",
+        "amount": 129.0,
+        "paid_amount": 129.0,
+        "refunded_amount": 0.0,
+        "status": "paid",
+        "created_at": "2026-01-02T09:30:00Z"
+      }
+    ]
+  },
+  {
+    "customer_id": "cus_002",
+    "name": "李女士",
+    "level": "VIP 会员",
+    "status": "active",
+    "balance": 5860.0,
+    "points": 1680,
+    "orders": [
+      {
+        "order_id": "ord_003",
+        "product": "企业版服务年费",
+        "amount": 599.0,
+        "paid_amount": 599.0,
+        "refunded_amount": 0.0,
+        "status": "paid",
+        "created_at": "2026-01-03T10:00:00Z"
+      }
+    ]
+  }
+]

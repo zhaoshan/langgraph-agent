@@ -12,27 +12,26 @@
   },
   "models": {
     "default": {
-      "provider": "openai",
-      "name": "gpt-4.1-mini",
+      "provider": "deepseek",
+      "name": "deepseek-flash",
       "temperature": 0.2,
       "max_tokens": 2048,
-      "fallbacks": [
-        {
-          "provider": "openai",
-          "name": "gpt-4.1"
-        }
-      ]
+      "base_url": "https://api.deepseek.com",
+      "secret_ref": "env:LLM_DEEPSEEK_API_KEY"
     },
     "fast": {
-      "provider": "openai",
-      "name": "gpt-4.1-mini",
-      "temperature": 0
+      "provider": "deepseek",
+      "name": "deepseek-flash",
+      "temperature": 0,
+      "max_tokens": 1024,
+      "base_url": "https://api.deepseek.com",
+      "secret_ref": "env:LLM_DEEPSEEK_API_KEY"
     }
   },
   "prompts": {
     "p_system": {
       "name": "客服系统提示",
-      "template": "你是 {{agent_name}} 的客服助手。回答须基于工具或检索结果，不得编造。涉及退款、修改账户等敏感操作必须先申请人工审批。用户语言：{{locale}}。",
+      "template": "你是 {{agent_name}} 的客服助手。当前演示客户 ID 为 cus_001（调用 get_account / create_refund 时请使用该 customer_id；如用户消息中提供订单号和退款金额，请按用户提供的信息调用工具）。回答须基于工具调用结果或检索证据，不得编造；涉及退款等敏感操作必须先申请人工审批。用户语言：{{locale}}。",
       "variables": [
         "agent_name",
         "locale"
@@ -116,14 +115,18 @@
     "nodes": [
       {
         "id": "load_memory",
-        "type": "llm",
+        "type": "tool",
         "title": "加载客户画像",
-        "model": "fast",
-        "prompt": "p_greeting",
-        "function": "load_customer_profile",
-        "tags": [
-          "memory"
-        ]
+        "tools": [
+          "memory_search"
+        ],
+        "metadata": {
+          "args": {
+            "namespace": "user:demo",
+            "query": "customer_profile",
+            "limit": 3
+          }
+        }
       },
       {
         "id": "intent_router",
@@ -158,14 +161,15 @@
         "model": "default",
         "prompt": "p_system",
         "tools": [
-          "search_kb",
-          "webfetch"
+          "tavily_search"
         ],
         "middleware": [
           "summarization",
           "tool_error",
           "tool_retry",
-          "model_fallback"
+          "model_retry",
+          "model_fallback",
+          "pii"
         ],
         "max_iterations": 6
       },
@@ -182,14 +186,12 @@
         "rerank": true,
         "fusion": {
           "enabled": true,
-          "min_final_score": 0.45,
+          "min_final_score": 0.0,
           "top_k": 6,
-          "weights": {
-            "alpha": 0.4,
-            "beta": 0.5,
-            "gamma": 0.1,
-            "delta": 0.0
-          },
+          "alpha": 0.4,
+          "beta": 0.5,
+          "gamma": 0.1,
+          "delta": 0.0,
           "use_llm_judge": false,
           "max_prompt_chars": 12000
         }
@@ -201,7 +203,6 @@
         "model": "default",
         "prompt": "p_system",
         "tools": [
-          "search_kb",
           "get_account",
           "create_refund"
         ],
@@ -209,8 +210,9 @@
           "summarization",
           "tool_error",
           "tool_retry",
-          "human_in_the_loop",
-          "model_call_limit"
+          "model_retry",
+          "model_call_limit",
+          "pii"
         ],
         "max_iterations": 8
       },
@@ -219,7 +221,7 @@
         "type": "human",
         "title": "退款审批",
         "kind": "approve",
-        "prompt_template": "是否批准执行：{{pending_tool_call}}",
+        "prompt_template": "是否批准执行账户/退款相关操作？批准后 Agent 将查询账户并按用户请求创建退款单。",
         "payload_from": "messages",
         "response_schema": {
           "type": "object",
@@ -266,10 +268,10 @@
         "to": [
           {
             "when": "intent == 'account'",
-            "to": "account_agent"
+            "to": "approval"
           },
           {
-            "when": "intent == 'handoff'",
+            "when": "intent == 'transfer'",
             "to": "transfer"
           },
           {
@@ -277,7 +279,7 @@
             "to": "retrieve_kb"
           }
         ],
-        "default": "knowledge_agent"
+        "default": "retrieve_kb"
       },
       {
         "from": "retrieve_kb",
@@ -288,15 +290,11 @@
         "to": "finish"
       },
       {
-        "from": "account_agent",
-        "to": "approval"
-      },
-      {
         "from": "approval",
         "to": [
           {
             "when": "approval.approved == true",
-            "to": "finish"
+            "to": "account_agent"
           },
           {
             "when": "approval.approved == false",
@@ -304,6 +302,10 @@
           }
         ],
         "default": "reply"
+      },
+      {
+        "from": "account_agent",
+        "to": "finish"
       },
       {
         "from": "transfer",
@@ -317,47 +319,47 @@
   },
   "tools": [
     {
-      "id": "search_kb",
-      "name": "search_kb",
-      "description": "检索帮助中心知识库",
+      "id": "memory_search",
+      "name": "memory_search",
+      "description": "检索长期记忆（Store）中的客户画像",
       "type": "builtin",
       "config": {
-        "builtin": "retriever_search",
-        "retriever": "kb_help_center"
+        "builtin": "memory_search"
       },
       "input_schema": {
         "type": "object",
         "required": [
-          "query"
+          "namespace"
         ],
         "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "命名空间，如 user:demo"
+          },
           "query": {
             "type": "string"
           },
-          "top_k": {
+          "limit": {
             "type": "integer",
             "default": 5
           }
         }
       },
-      "timeout_seconds": 15,
+      "timeout_seconds": 10,
       "retry": {
-        "max_attempts": 2
+        "max_retries": 1,
+        "backoff_ms": 200
       },
       "consequential": false
     },
     {
       "id": "get_account",
       "name": "get_account",
-      "description": "查询客户账户/订单信息",
+      "description": "查询客户账户/订单信息（customer_id 使用当前演示客户 ID cus_001）",
       "type": "http",
       "config": {
         "method": "GET",
-        "url": "https://api.example.com/accounts/{customer_id}",
-        "secret_ref": "secret://crm_api_token",
-        "headers": {
-          "Authorization": "Bearer {{secret:crm_api_token}}"
-        }
+        "url": "http://127.0.0.1:8310/accounts/{customer_id}"
       },
       "input_schema": {
         "type": "object",
@@ -372,21 +374,19 @@
       },
       "timeout_seconds": 10,
       "retry": {
-        "max_attempts": 3,
-        "backoff": 1.5
+        "max_retries": 2,
+        "backoff_ms": 200
       },
-      "idempotency_key": "{run_id}:{node_id}:{attempt}",
       "consequential": false
     },
     {
       "id": "create_refund",
       "name": "create_refund",
-      "description": "创建退款单（敏感写操作，需人工审批）",
+      "description": "创建退款单（敏感写操作，需人工审批）；参数 order_id / amount / reason",
       "type": "http",
       "config": {
         "method": "POST",
-        "url": "https://api.example.com/refunds",
-        "secret_ref": "secret://crm_api_token"
+        "url": "http://127.0.0.1:8310/refunds"
       },
       "input_schema": {
         "type": "object",
@@ -408,32 +408,41 @@
       },
       "timeout_seconds": 15,
       "retry": {
-        "max_attempts": 2
+        "max_retries": 1,
+        "backoff_ms": 200
       },
-      "idempotency_key": "{run_id}:create_refund",
       "consequential": true,
       "approval_required": true
     },
     {
-      "id": "webfetch",
-      "name": "webfetch",
-      "description": "获取公开网页内容",
+      "id": "tavily_search",
+      "name": "tavily_search",
+      "description": "联网搜索公开网页信息（Tavily Search），返回标题/链接/摘要",
       "type": "builtin",
       "config": {
-        "builtin": "webfetch"
+        "builtin": "tavily_search",
+        "secret_ref": "env:TAVILY_API_KEY"
       },
       "input_schema": {
         "type": "object",
         "required": [
-          "url"
+          "query"
         ],
         "properties": {
-          "url": {
+          "query": {
             "type": "string"
+          },
+          "max_results": {
+            "type": "integer",
+            "default": 5
           }
         }
       },
-      "timeout_seconds": 15,
+      "timeout_seconds": 20,
+      "retry": {
+        "max_retries": 1,
+        "backoff_ms": 200
+      },
       "consequential": false
     }
   ],
@@ -445,11 +454,10 @@
       "type": "vector",
       "config": {
         "store": "pgvector",
-        "collection": "help_center",
-        "embedding_model": "text-embedding-3-small"
+        "collection": "help_center"
       },
       "top_k": 5,
-      "min_score": 0.3,
+      "min_score": 0.0,
       "rerank": true,
       "global": false
     }
@@ -474,17 +482,11 @@
     },
     {
       "type": "model_fallback",
-      "fallback_model": "gpt-4.1"
+      "fallback_model": "fast"
     },
     {
       "type": "model_call_limit",
       "max_calls": 12
-    },
-    {
-      "type": "human_in_the_loop",
-      "interrupt_on": {
-        "create_refund": true
-      }
     },
     {
       "type": "pii",
@@ -506,9 +508,9 @@
     "long_term": [
       {
         "name": "customer_profile",
-        "namespace": "user:{tenant_id}:{user_id}",
+        "namespace": "user:demo",
         "key": "profile",
-        "read": "load_customer_profile",
+        "read": "memory_search",
         "write": "store_memory"
       }
     ]
@@ -571,6 +573,6 @@
     }
   },
   "metadata": {
-    "notes": "示例 Spec：展示 03-架构与核心设计 §5 的字段结构；节点/边/工具/中间件按编译器注册表校验。"
+    "notes": "示例 Spec：演示知识问答（retrieve_kb + help_center 知识库）、联网搜索（tavily_search）、账户查询与退款审批（agent-mock-service + human 审批）。端到端运行见 scripts/e2e_example_agent.py。"
   }
 }
