@@ -48,7 +48,7 @@
 | 优先级 | 待办 | 说明 |
 |---|---|---|
 | P1 | MinIO artifact 归档 | 工具/检索原文、Deep Agent 文件工作区产物归档 + TTL；当前只做截断预览 |
-| P1 | 技能真实执行 | 当前 `skills` 仅注册表 CRUD；`script` 模式需沙箱执行（阶段 6），`llm` 模式 runner/技能市场 UI 后续 |
+| P1 | 技能市场完整化 | 已支持 `skills` CRUD 与内置 `skill_call` 的 llm 模式执行；缺少 zip 导入/输出契约预检/试运行、script 模式沙箱执行（阶段 6）、系统技能目录 |
 | P1 | MCP 完整化 | 当前支持 streamable HTTP 执行器与注册表；缺 stdio 传输、连接缓存/工具发现、真实远端 MCP e2e |
 | P1 | 外部检索器 | 当前只装配 `PgVectorRetriever`；`retriever.type` 未分发，后续支持 Ragflow/HTTP 等外部 retriever 与降级 |
 | P1 | Memory 语义检索 | `memory_search` 目前优先 Store asearch，无向量索引时退化为枚举 + 关键词打分；需配置 Store 向量索引/embedding |
@@ -56,7 +56,7 @@
 | P1 | Deep Agent 流式事件 | `subagent.start/delta/end` 需 runtime 开启 `stream_subgraphs` 与事件映射；当前已透出 `todo.updated`（结果含 todos 时），UI 已兼容协议 |
 | P1 | Deep Agent 技能/记忆加载 | `skills`/`memory` 路径加载未做端到端验证（依赖 MinIO/文件后端与 skills 能力） |
 | P1 | 平台工具引用打通（已完成 3F） | 平台工具版本化 + Agent 引用快照（见 `docs/specs/platform-tools-references.md`）；后续可补平台工具详情 diff UI 与批量升级 |
-| P2 | 中间件配置 UI | 后端已支持 `summarization/tool_error/tool_retry/model_retry/model_fallback/model_call_limit/tool_call_limit/pii/context_editing/human_in_the_loop`；Web 尚无独立中间件配置模块（需改 spec JSON） |
+| P2 | 高级中间件补齐 | Web 已新增「中间件」配置模块（`MiddlewareModule`）；后端已映射 summarization/tool_error/tool_retry/model_retry/model_fallback/model_call_limit/tool_call_limit/pii/context_editing/human_in_the_loop；缺少 tool_selector/tool_search/model_router 等高级 middleware 映射，human_in_the_loop interrupt payload 尚未与 Playground 表单适配 |
 | P2 | 平台历史限制 | runtime thread/run 元数据内存仓储（阶段 6 换 Postgres）；SSE 回放缓冲在进程内存；Authz 为 dev provider |
 | P2 | Embedding 运维 | 已接入 OpenRouter `nvidia/nemotron-3.5-embed-1b`（2048 维）；需补 embedding 限流/重试/缓存与真实语义质量评估 |
 
@@ -67,3 +67,8 @@
   - 参数：顶层 `middleware` 中 `{"type":"summarization","max_tokens_before_summary":6000,"messages_to_keep":12}`
   - 编译：`compilation/infrastructure/middleware_factory.py` 解析 `node.middleware` 名称 → 匹配 `spec.middleware` 配置 → 创建 `SummarizationMiddleware(model=node.model/默认, trigger=("tokens",6000), keep=("messages",12))`
   - 不是系统预设：空白创建 Agent 的 `_minimal_spec` 不含 `middleware`；Web 暂无中间件模块，需通过导入/编辑 Spec JSON 修改。
+
+
+## 5. 示例 Agent 端到端能力（已完成）
+
+- 2026-12-31：完成 `webfetch`→Tavily 内置搜索、`retriever_search` 内置检索、真实 `help_center` 知识库 seed、`agent-mock-service`（账户/退款/幂等）、示例 Spec 路由/模型/审批修复；详见 `docs/specs/example-agent-e2e.md`。

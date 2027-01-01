@@ -27,6 +27,8 @@
 | AC-P2-10 | WHEN 使用评测预留入口，THE SYSTEM SHALL 提供数据集/条目与预留实验入口，并记录 source 隔离 | `test_eval_reserved_data_model_and_source_isolation__AC_P2_10`；`EvalPage.test.tsx`；e2e §11 |
 | AC-P2-11 | WHEN 启动 runtime/server，THE SYSTEM SHALL 从环境变量 / `.env` 文件读取配置（缺失必需项如 DATABASE_URL/INTERNAL_TOKEN 时启动报错，无代码内硬编码默认） | `runtime/tests/test_settings_env.py`、`server/tests/test_settings_port.py`、`web/src/shared/api/client.test.ts` |
 | AC-P2-12 | WHEN 手动创建空白 Agent，THE SYSTEM SHALL 提供默认可编译预设（p_system/p_greeting 提示词、核心状态通道 messages/intent/_route/approval/handoff/tool_results/retrieved_docs、reply+finish 起始图）；画布支持节点/边交互编辑与设入口、Router 规则在节点检查器中编辑 | `server/tests/test_phase2_api.py::test_default_spec_presets__AC_P2_12`、`web/src/features/build/presets.test.ts`、`web/src/features/build/graph/graphOps.test.ts`、`BuildPage.test.tsx`、`ExampleAgentWorkbench.test.tsx`（示例 Agent 工作台可行性与无损保存） |
+| AC-P2-13 | WHEN 在图编排画布拖动节点并刷新页面，THE SYSTEM SHALL 通过 `/agents/{id}/layout/main` 持久化并恢复节点坐标；连续拖动按顺序串行保存 | `web/src/features/build/modules/GraphModule.layout.test.tsx` |
+| AC-P2-14 | WHEN 用户在画布操作虚拟 START 节点或边，THE SYSTEM SHALL 支持选中/拖动/布局持久化/重置位置（虚拟 END 节点已移除，流程终点由 type=end 节点表示）；边默认使用贝塞尔曲线并支持线条类型（bezier/smoothstep/straight/step，入口边同样可调）、起点/目标下拉编辑与拖拽端点重连；节点四边中点均提供连接点，选中连线可拖动端点调整到左/右/上/下中点并持久化到 `graph_layouts`（含默认分支与入口边） | `web/src/features/build/modules/GraphModule.layout.test.tsx`、`web/src/features/build/graph/graphOps.test.ts`、`web/src/features/build/graph/GraphCanvas.test.tsx` |
 
 ## 3. BFF API（/api/v1）
 
