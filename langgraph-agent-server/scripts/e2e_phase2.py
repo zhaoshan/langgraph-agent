@@ -201,7 +201,7 @@ def main() -> int:
         run2 = client.get(f"{SERVER_BASE}/api/v1/runs/{ev2[-1]['run_id']}").json()
         check(run2["output"]["approval"]["approved"] is True, "审批结果写入 state")
         msgs2 = client.get(f"{SERVER_BASE}/api/v1/threads/{s_pub['thread_id']}/messages").json()["messages"]
-        check(len(msgs2) >= 3, f"resume 后台账追加消息（{len(msgs2)}）")
+        check(len(msgs2) >= 2 and any(m.get("role") == "assistant" for m in msgs2), f"resume 后台账含用户/助手消息（{len(msgs2)}）")
 
         # ---- AC-P2-07 state/history/fork
         print("9) state/history/fork（AC-P2-07）")

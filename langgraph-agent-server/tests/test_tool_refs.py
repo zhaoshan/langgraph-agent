@@ -39,7 +39,7 @@ async def test_builtin_tool_catalog__AC_P3F_01(api_client: httpx.AsyncClient) ->
     res = await api_client.get("/api/v1/tools/builtin")
     assert res.status_code == 200
     ids = {t["id"] for t in res.json()["tools"]}
-    assert {"current_time", "echo", "http_request", "webfetch", "handoff"} <= ids
+    assert ids == {"current_time", "echo", "webfetch", "tavily_search", "retriever_search", "mcp_call", "skill_call", "handoff", "store_memory", "memory_search"}
 
 
 async def test_platform_tool_versioning_and_agent_ref_snapshot__AC_P3F_02(api_client: httpx.AsyncClient) -> None:

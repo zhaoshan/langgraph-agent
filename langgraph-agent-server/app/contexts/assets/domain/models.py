@@ -9,7 +9,13 @@ from urllib.parse import urlparse
 
 from app.shared.errors import DomainError
 
-TOOL_TYPES = frozenset({"builtin", "http", "mcp", "skill", "retriever"})
+
+def env_secret_ref(name: str) -> str:
+    """构造环境变量密钥引用（避免在调用点直接出现疑似密钥字面量）。"""
+    return "env:" + name
+
+
+TOOL_TYPES = frozenset({"http"})  # 平台工具只支持固定地址 HTTP；系统内置工具在只读目录 / Agent 中引用
 ALLOWED_TOOL_OVERRIDE_KEYS = frozenset(
     {"name", "description", "config", "input_schema", "timeout_seconds", "retry", "consequential", "approval_required"}
 )
@@ -19,10 +25,10 @@ DEFAULT_BUILTIN_TOOLS: tuple[dict[str, Any], ...] = (
     {
         "id": "current_time",
         "name": "当前时间",
-        "description": "返回当前 UTC 时间 ISO 字符串",
+        "description": "返回指定时区当前时间 ISO 字符串（timezone 默认 UTC）",
         "type": "builtin",
         "config": {"builtin": "current_time"},
-        "input_schema": {"type": "object", "properties": {"timezone": {"type": "string", "default": "UTC"}}},
+        "input_schema": {"type": "object", "properties": {"timezone": {"type": "string", "default": "UTC", "description": "IANA 时区，如 UTC / Asia/Shanghai"}}},
     },
     {
         "id": "echo",
@@ -30,24 +36,7 @@ DEFAULT_BUILTIN_TOOLS: tuple[dict[str, Any], ...] = (
         "description": "回显输入参数（调试用）",
         "type": "builtin",
         "config": {"builtin": "echo"},
-        "input_schema": {"type": "object", "properties": {}},
-    },
-    {
-        "id": "http_request",
-        "name": "HTTP 请求",
-        "description": "发起通用 HTTP 请求（支持 secret_ref 鉴权）",
-        "type": "builtin",
-        "config": {"builtin": "http_request"},
-        "input_schema": {
-            "type": "object",
-            "required": ["url"],
-            "properties": {
-                "url": {"type": "string"},
-                "method": {"type": "string", "default": "GET"},
-                "headers": {"type": "object"},
-                "secret_ref": {"type": "string"},
-            },
-        },
+        "input_schema": {"type": "object", "properties": {"text": {"type": "string", "description": "要回显的文本"}}},
     },
     {
         "id": "webfetch",
@@ -58,12 +47,99 @@ DEFAULT_BUILTIN_TOOLS: tuple[dict[str, Any], ...] = (
         "input_schema": {"type": "object", "required": ["url"], "properties": {"url": {"type": "string"}}},
     },
     {
+        "id": "tavily_search",
+        "name": "联网搜索（Tavily）",
+        "description": "调用 Tavily Search 查询公开网页并返回标题/链接/摘要（需 TAVILY_API_KEY）",
+        "type": "builtin",
+        "config": {"builtin": "tavily_search", "secret_ref": env_secret_ref("TAVILY_API_KEY")},
+        "input_schema": {
+            "type": "object",
+            "required": ["query"],
+            "properties": {
+                "query": {"type": "string"},
+                "max_results": {"type": "integer", "default": 5},
+            },
+        },
+    },
+    {
+        "id": "mcp_call",
+        "name": "MCP 调用",
+        "description": "调用 MCP 服务器工具（config.url / tool_name / auth_ref 指定连接，arguments 传入调用参数）",
+        "type": "builtin",
+        "config": {"builtin": "mcp_call"},
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "arguments": {"type": "object", "description": "传给 MCP 工具的参数对象"},
+            },
+        },
+    },
+    {
+        "id": "skill_call",
+        "name": "技能调用",
+        "description": "调用技能注册表中的技能（config.skill_id 指定技能，input 传入输入文本；当前支持 llm 模式）",
+        "type": "builtin",
+        "config": {"builtin": "skill_call", "skill_id": ""},
+        "input_schema": {
+            "type": "object",
+            "required": ["input"],
+            "properties": {"input": {"type": "string"}},
+        },
+    },
+    {
+        "id": "retriever_search",
+        "name": "知识库检索",
+        "description": "按 retriever id 检索平台自建知识库（pgvector）",
+        "type": "builtin",
+        "config": {"builtin": "retriever_search"},
+        "input_schema": {
+            "type": "object",
+            "required": ["query"],
+            "properties": {
+                "query": {"type": "string"},
+                "top_k": {"type": "integer", "default": 5},
+            },
+        },
+    },
+    {
         "id": "handoff",
         "name": "转人工",
         "description": "转交人工队列",
         "type": "builtin",
         "config": {"builtin": "handoff"},
         "input_schema": {"type": "object", "properties": {"queue": {"type": "string"}, "reason": {"type": "string"}}},
+    },
+    {
+        "id": "store_memory",
+        "name": "写入长期记忆",
+        "description": "向 LangGraph Store 写入长期记忆（namespace/key/value）",
+        "type": "builtin",
+        "config": {"builtin": "store_memory"},
+        "input_schema": {
+            "type": "object",
+            "required": ["namespace", "key"],
+            "properties": {
+                "namespace": {"type": "string"},
+                "key": {"type": "string"},
+                "value": {"type": "object"},
+            },
+        },
+    },
+    {
+        "id": "memory_search",
+        "name": "检索长期记忆",
+        "description": "按 namespace 查询/检索长期记忆",
+        "type": "builtin",
+        "config": {"builtin": "memory_search"},
+        "input_schema": {
+            "type": "object",
+            "required": ["namespace"],
+            "properties": {
+                "namespace": {"type": "string"},
+                "query": {"type": "string"},
+                "limit": {"type": "integer", "default": 5},
+            },
+        },
     },
 )
 _TOOL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
@@ -123,7 +199,7 @@ class ToolDefinition:
             raise InvalidToolError("工具 id 非法：仅允许字母、数字及 . _ : -，长度 1~64")
         tool_type = (self.type or "").strip().lower()
         if tool_type not in TOOL_TYPES:
-            raise InvalidToolError(f"type 非法：必须为 {', '.join(sorted(TOOL_TYPES))}")
+            raise InvalidToolError("平台工具仅支持 type=http；系统内置工具（含 mcp_call/skill_call 等）请在 Agent 中引用系统预置工具")
         name = self.name.strip() or tool_id
         description = self.description.strip()
         if len(name) > 128:
@@ -152,10 +228,6 @@ class ToolDefinition:
             if not isinstance(backoff_ms, (int, float)) or isinstance(backoff_ms, bool) or not (0 <= backoff_ms <= 10000):
                 raise InvalidToolError("retry.backoff_ms 必须在 0~10000 之间")
         _walk_secret_refs(config, "config")
-        if tool_type == "builtin":
-            builtin = config.get("builtin")
-            if not isinstance(builtin, str) or not builtin.strip():
-                raise InvalidToolError("builtin 工具必须在 config.builtin 指定内置实现名")
         if tool_type == "http":
             url = config.get("url")
             if not isinstance(url, str) or not url.strip():

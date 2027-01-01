@@ -456,6 +456,31 @@ class AssetsRepository:
         )
         return [self._document(r) for r in rows]
 
+    async def get_knowledge_document(self, document_id: str) -> dict[str, Any] | None:
+        row = await self._db.fetch_one("SELECT * FROM knowledge_documents WHERE document_id=%s", (document_id,))
+        return self._document(row) if row else None
+
+    async def list_knowledge_chunks(self, document_id: str) -> list[dict[str, Any]]:
+        rows = await self._db.fetch_all(
+            """
+            SELECT chunk_id, document_id, collection_id, chunk_index, content, metadata, created_at
+              FROM knowledge_chunks WHERE document_id=%s ORDER BY chunk_index ASC
+            """,
+            (document_id,),
+        )
+        return [
+            {
+                "chunk_id": r["chunk_id"],
+                "document_id": r["document_id"],
+                "collection_id": r["collection_id"],
+                "chunk_index": int(r.get("chunk_index") or 0),
+                "content": r.get("content") or "",
+                "metadata": r.get("metadata") or {},
+                "created_at": to_iso(r.get("created_at")),
+            }
+            for r in rows
+        ]
+
     async def delete_knowledge_document(self, document_id: str) -> bool:
         row = await self._db.fetch_one(
             "DELETE FROM knowledge_documents WHERE document_id=%s RETURNING document_id", (document_id,)
@@ -467,7 +492,7 @@ class AssetsRepository:
     ) -> list[dict[str, Any]]:
         rows = await self._db.fetch_all(
             """
-            SELECT c.chunk_id, c.document_id, c.collection_id, c.content,
+            SELECT c.chunk_id, c.document_id, c.collection_id, c.content, c.metadata,
                    d.title AS document_title,
                    1 - (c.embedding <=> %s::vector) AS score
               FROM knowledge_chunks c
@@ -485,6 +510,7 @@ class AssetsRepository:
                 "document_id": r["document_id"],
                 "collection_id": r["collection_id"],
                 "content": r.get("content") or "",
+                "metadata": r.get("metadata") or {},
                 "source": r.get("document_title") or r["document_id"],
                 "score": round(float(r.get("score") or 0.0), 6),
             }

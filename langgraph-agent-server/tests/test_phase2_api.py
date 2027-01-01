@@ -272,7 +272,7 @@ async def test_diff_between_versions__AC_P2_08(api_client) -> None:
             node["title"] = "新路由标题"
     spec["graph"]["nodes"].append({"id": "extra_node", "type": "template", "title": "新节点", "template": "hi"})
     spec["state"]["channels"].append({"name": "extra_channel", "type": "string", "default": ""})
-    spec["tools"] = [t for t in spec["tools"] if t["id"] != "webfetch"]
+    spec["tools"] = [t for t in spec["tools"] if t["id"] != "tavily_search"]
     await api_client.put(f"/api/v1/agents/{agent_id}/spec", json={"spec": spec, "base_spec_hash": spec_resp["spec_hash"]})
 
     diff = (await api_client.get(f"/api/v1/agents/{agent_id}/diff")).json()
@@ -283,10 +283,10 @@ async def test_diff_between_versions__AC_P2_08(api_client) -> None:
     assert any(p.startswith("graph.nodes[intent_router].title") for p in paths)
     assert any("extra_node" in p for p in paths)
     assert "state.channels[extra_channel]" in paths
-    assert "tools[webfetch]" in paths
+    assert "tools[tavily_search]" in paths
     kinds = {c["path"]: c["kind"] for c in diff["changes"]}
     assert kinds["agent.name"] == "change"
-    assert kinds["tools[webfetch]"] == "remove"
+    assert kinds["tools[tavily_search]"] == "remove"
 
 
 @pytest.mark.asyncio

@@ -150,10 +150,6 @@ def main() -> int:
         # ---------------- 3A tools registry + executor
         print("2) 工具注册表 CRUD + builtin/http 执行器（3A）")
         tool_id = "e2e_echo_tool"
-        client.delete(f"{SERVER_BASE}/api/v1/tools/{tool_id}")
-        r = client.post(f"{SERVER_BASE}/api/v1/tools", json={"id": tool_id, "type": "builtin", "config": {"builtin": "echo"}, "input_schema": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}}})
-        check(r.status_code == 201, f"create builtin tool -> {r.status_code}")
-        cleanup["tools"].append(tool_id)
         http_tool_id = "e2e_http_tool"
         client.delete(f"{SERVER_BASE}/api/v1/tools/{http_tool_id}")
         r = client.post(

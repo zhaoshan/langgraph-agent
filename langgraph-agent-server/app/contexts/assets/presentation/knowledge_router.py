@@ -25,7 +25,12 @@ async def list_collections(request: Request, _: AuthContext = Depends(require("t
 async def create_collection(
     body: CreateCollectionRequest, request: Request, response: Response, _: AuthContext = Depends(require("tool:manage"))
 ) -> dict[str, Any]:
-    created = await _svc(request).create_collection(name=body.name, description=body.description, metadata=body.metadata)
+    created = await _svc(request).create_collection(
+        name=body.name,
+        description=body.description,
+        metadata=body.metadata,
+        collection_id=body.collection_id,
+    )
     response.headers["Location"] = f"/api/v1/knowledge/collections/{created['collection_id']}"
     return created
 
@@ -57,6 +62,14 @@ async def list_documents(
     collection_id: str, request: Request, _: AuthContext = Depends(require("tool:read"))
 ) -> dict[str, Any]:
     return {"documents": await _svc(request).list_documents(collection_id)}
+
+
+@router.get("/documents/{document_id}/chunks", summary="查看知识文档切片")
+async def list_document_chunks(
+    document_id: str, request: Request, _: AuthContext = Depends(require("tool:read"))
+) -> dict[str, Any]:
+    chunks = await _svc(request).list_document_chunks(document_id)
+    return {"document_id": document_id, "chunks": chunks, "total": len(chunks)}
 
 
 @router.delete("/documents/{document_id}", status_code=204, summary="删除知识文档")

@@ -23,8 +23,8 @@ async def test_tools_registry_crud__AC_P3A_01(api_client: httpx.AsyncClient) -> 
                 "id": tool_id,
                 "name": "Echo Tool",
                 "description": "test runtime echo",
-                "type": "builtin",
-                "config": {"builtin": "echo"},
+                "type": "http",
+                "config": {"method": "GET", "url": "https://api.example.com/echo/{id}"},
                 "input_schema": {"type": "object", "properties": {"text": {"type": "string"}}},
                 "timeout_seconds": 5,
                 "retry": {"max_retries": 1, "backoff_ms": 0},
@@ -36,15 +36,15 @@ async def test_tools_registry_crud__AC_P3A_01(api_client: httpx.AsyncClient) -> 
         assert created.headers.get("location") == f"/api/v1/tools/{tool_id}"
         body = created.json()
         assert body["id"] == tool_id and body["tool_id"] == tool_id
-        assert body["type"] == "builtin"
-        assert body["config"] == {"builtin": "echo"}
+        assert body["type"] == "http"
+        assert body["config"] == {"method": "GET", "url": "https://api.example.com/echo/{id}"}
         assert body["retry"] == {"max_retries": 1, "backoff_ms": 0}
         assert body["enabled"] is True
 
         # duplicate -> 409
         dup = await api_client.post(
             "/api/v1/tools",
-            json={"id": tool_id, "type": "builtin", "config": {"builtin": "echo"}},
+            json={"id": tool_id, "type": "http", "config": {"url": "https://api.example.com/echo/{id}"}},
         )
         assert dup.status_code == 409
         assert dup.json()["code"] == "TOOL_ALREADY_EXISTS"
@@ -68,7 +68,7 @@ async def test_tools_registry_crud__AC_P3A_01(api_client: httpx.AsyncClient) -> 
         assert tool_id not in {t["id"] for t in (await api_client.get("/api/v1/tools")).json()["tools"]}
         assert tool_id in {t["id"] for t in (await api_client.get("/api/v1/tools?include_disabled=true")).json()["tools"]}
         # type filter
-        assert tool_id not in {t["id"] for t in (await api_client.get("/api/v1/tools?type=http&include_disabled=true")).json()["tools"]}
+        assert tool_id in {t["id"] for t in (await api_client.get("/api/v1/tools?type=http&include_disabled=true")).json()["tools"]}
 
         # delete -> 204, then 404
         deleted = await api_client.delete(f"/api/v1/tools/{tool_id}")
@@ -91,9 +91,9 @@ async def test_tools_validation_errors__AC_P3A_01(api_client: httpx.AsyncClient)
     )
     assert bad_type.status_code == 422
 
-    # builtin 缺 config.builtin
-    no_builtin = await api_client.post("/api/v1/tools", json={"id": "test_tool_no_builtin", "type": "builtin", "config": {}})
-    assert no_builtin.status_code == 422
+    # 平台工具只允许 http；内置执行器走只读 builtin 目录 / Agent 内联引用
+    builtin_type = await api_client.post("/api/v1/tools", json={"id": "test_tool_no_builtin", "type": "builtin", "config": {"builtin": "echo"}})
+    assert builtin_type.status_code == 422
 
     # http 缺 url / 非法 url
     no_url = await api_client.post("/api/v1/tools", json={"id": "test_tool_no_url", "type": "http", "config": {}})
@@ -138,7 +138,7 @@ async def test_tools_validation_errors__AC_P3A_01(api_client: httpx.AsyncClient)
         bad_retry = await api_client.put("/api/v1/tools/test_tool_valid_ref", json={"retry": {"max_retries": 99}})
         assert bad_retry.status_code == 422
         extra = await api_client.post(
-            "/api/v1/tools", json={"id": "test_tool_extra", "type": "builtin", "config": {"builtin": "echo"}, "unknown_field": 1}
+            "/api/v1/tools", json={"id": "test_tool_extra", "type": "http", "config": {"url": "https://api.example.com"}, "unknown_field": 1}
         )
         assert extra.status_code == 422
     finally:

@@ -15,7 +15,7 @@ class CreateToolRequest(_Req):
     id: str = Field(default="", max_length=64)
     name: str = Field(default="", max_length=128)
     description: str = Field(default="", max_length=1000)
-    type: str = "builtin"
+    type: str = "http"
     config: dict[str, Any] = Field(default_factory=dict)
     input_schema: dict[str, Any] = Field(default_factory=dict)
     timeout_seconds: float | None = Field(default=None, gt=0, le=300)
@@ -39,6 +39,7 @@ class UpdateToolRequest(_Req):
 
 
 class CreateCollectionRequest(_Req):
+    collection_id: str = Field(default="", max_length=64)
     name: str = Field(min_length=1, max_length=128)
     description: str = Field(default="", max_length=1000)
     metadata: dict[str, Any] = Field(default_factory=dict)

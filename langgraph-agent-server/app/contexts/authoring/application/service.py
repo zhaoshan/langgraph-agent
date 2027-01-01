@@ -23,6 +23,7 @@ from app.contexts.authoring.domain.errors import (
     VersionNotFoundError,
 )
 from app.contexts.authoring.domain.hashing import spec_hash
+from app.contexts.authoring.domain.templates import list_agent_templates as _list_templates
 from app.shared.clock import to_iso
 from app.shared.ids import new_id
 from app.shared.logging import log_info, log_warning
@@ -279,6 +280,9 @@ class AuthoringService:
             "tool_refs": refs,
             "spec_hash": spec_hash(resolved),
         }
+
+    async def list_agent_templates(self) -> list[dict[str, Any]]:
+        return _list_templates()
 
     # ------------------------------------------------------------ agents
     async def create_agent(
