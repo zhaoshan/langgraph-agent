@@ -4,8 +4,8 @@ import type { AgentSpecDoc, BranchRule, SpecEdge, SpecNode, SupportedModel } fro
 import { JsonTextarea } from '../../../shared/ui/JsonTextarea'
 import { F, Select, Switch, TextInput, inputCls } from '../../../shared/ui/fields'
 import { GraphCanvas, NODE_KIND_STYLE } from '../graph/GraphCanvas'
-import type { AgentSpecLike, NodeKind } from '../graph/graphModel'
-import { entryEdgeSource, isEntryEdgeId, parseFlowEdgeId } from '../graph/graphModel'
+import type { AgentSpecLike, EdgeHandleMap, FlowEdgeType, NodeKind } from '../graph/graphModel'
+import { ENTRY_EDGE_HANDLE_KEY, entryEdgeSource, isEntryEdgeId, normalizeFlowEdgeType, normalizeHandleId, parseFlowEdgeId } from '../graph/graphModel'
 import {
   addNormalEdge,
   reconnectEdge,
@@ -17,12 +17,33 @@ import {
   updateEdgeTarget,
   updateEdgeType,
   updateEdgeWhen,
+  updateEntryEdgeType,
 } from '../graph/graphOps'
 import { getLayout, saveLayout } from '../../agents/api'
 import { listSupportedModels } from '../../platform'
 import type { ModuleProps } from './types'
 
 const NODE_TYPES = ['agent', 'llm', 'router', 'condition', 'human', 'tool', 'template', 'handoff', 'retrieval', 'subgraph', 'deep_agent', 'end']
+
+const EDGE_TYPE_OPTIONS: Array<{ value: FlowEdgeType; label: string }> = [
+  { value: 'bezier', label: '贝塞尔曲线（默认）' },
+  { value: 'smoothstep', label: '折线曲线（smoothstep）' },
+  { value: 'straight', label: '直线（straight）' },
+  { value: 'step', label: '直角折线（step）' },
+]
+
+function mergeEdgeHandles(prev: EdgeHandleMap, key: string, sourceHandle?: string, targetHandle?: string): EdgeHandleMap {
+  const current = prev[key] ?? {}
+  const nextSource = normalizeHandleId(sourceHandle) ?? normalizeHandleId(current.sourceHandle)
+  const nextTarget = normalizeHandleId(targetHandle) ?? normalizeHandleId(current.targetHandle)
+  return {
+    ...prev,
+    [key]: {
+      ...(nextSource ? { sourceHandle: nextSource } : {}),
+      ...(nextTarget ? { targetHandle: nextTarget } : {}),
+    },
+  }
+}
 
 const DEFAULT_HUMAN_RESPONSE_SCHEMA = {
   type: 'object',
@@ -39,10 +60,16 @@ function ToolMultiSelect({
   value,
   options,
   onChange,
+  placeholder = '选择工具（可多选）',
+  testId = 'tool-multiselect',
+  optionPrefix = 'tool-option',
 }: {
   value: string[]
   options: Array<{ id: string; type?: string }>
   onChange: (next: string[]) => void
+  placeholder?: string
+  testId?: string
+  optionPrefix?: string
 }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -62,37 +89,37 @@ function ToolMultiSelect({
   }
 
   return (
-    <div ref={ref} className="relative" data-testid="tool-multiselect">
+    <div ref={ref} className="relative" data-testid={testId}>
       <button
         type="button"
-        data-testid="tool-multiselect-trigger"
+        data-testid={`${testId}-trigger`}
         className={`${inputCls} flex min-h-[32px] w-full items-center justify-between gap-2 px-2.5 py-1 text-left`}
         onClick={() => setOpen((v) => !v)}
       >
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
           {value.length ? (
             value.map((id) => (
-              <span key={id} className="rounded bg-[var(--primary-weak)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--primary)]">{id}</span>
+              <span key={id} className="rounded bg-[var(--primary-weak)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--primary)]">{id}</span>
             ))
           ) : (
-            <span className="text-[12px] text-[var(--muted)]">选择工具（可多选）</span>
+            <span className="text-[13px] text-[var(--muted)]">{placeholder}</span>
           )}
         </span>
-        <span className="flex-none text-[11px] text-[var(--muted)]">{open ? '▴' : '▾'}</span>
+        <span className="flex-none text-[12px] text-[var(--muted)]">{open ? '▴' : '▾'}</span>
       </button>
       {open ? (
-        <div className="absolute z-30 mt-1 max-h-56 w-full overflow-y-auto rounded-md border border-[var(--line-strong)] bg-[var(--surface)] p-1 shadow-lg" data-testid="tool-multiselect-menu">
+        <div className="absolute z-30 mt-1 max-h-56 w-full overflow-y-auto rounded-md border border-[var(--line-strong)] bg-[var(--surface)] p-1 shadow-lg" data-testid={`${testId}-menu`}>
           {ids.length === 0 ? (
-            <div className="px-2 py-1.5 text-[12px] text-[var(--muted)]">暂无可用工具，请先在「工具」模块添加</div>
+            <div className="px-2 py-1.5 text-[13px] text-[var(--muted)]">暂无可选项</div>
           ) : (
             ids.map((id) => {
               const t = options.find((o) => o.id === id)
               const checked = value.includes(id)
               return (
-                <label key={id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-[12px] hover:bg-[var(--bg)]">
-                  <input data-testid={`tool-option-${id}`} type="checkbox" checked={checked} onChange={() => toggle(id)} />
+                <label key={id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-[13px] hover:bg-[var(--bg)]">
+                  <input data-testid={`${optionPrefix}-${id}`} type="checkbox" checked={checked} onChange={() => toggle(id)} />
                   <span className="min-w-0 flex-1 truncate font-mono">{id}</span>
-                  {t?.type && t.type !== 'builtin' ? <span className="flex-none text-[10px] text-[var(--muted)]">{t.type}</span> : null}
+                  {t?.type && t.type !== 'builtin' ? <span className="flex-none text-[11px] text-[var(--muted)]">{t.type}</span> : null}
                 </label>
               )
             })
@@ -115,7 +142,9 @@ function toSpecLike(spec: AgentSpecDoc): AgentSpecLike {
         to: typeof e.to === 'string' ? e.to : Array.isArray(e.to) ? e.to.map((b) => ({ when: b.when, to: b.to ?? '' })) : undefined,
         when: e.when,
         default: e.default ?? undefined,
+        type: typeof e.type === 'string' ? e.type : undefined,
       })),
+      entry_edge_type: typeof spec.graph?.entry_edge_type === 'string' ? spec.graph.entry_edge_type : undefined,
     },
   }
 }
@@ -127,11 +156,11 @@ function Section({ title, defaultOpen = true, testId, children }: { title: strin
     <section className="rounded-lg border border-[var(--line)] bg-[var(--surface)]">
       <button
         type="button"
-        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-[12px] font-semibold text-[var(--ink)] hover:bg-[var(--bg)]"
+        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-[13px] font-semibold text-[var(--ink)] hover:bg-[var(--bg)]"
         onClick={() => setOpen((v) => !v)}
       >
         <span>{title}</span>
-        <span className="text-[11px] font-normal text-[var(--muted)]">{open ? '收起 ⌄' : '展开 ›'}</span>
+        <span className="text-[12px] font-normal text-[var(--muted)]">{open ? '收起 ⌄' : '展开 ›'}</span>
       </button>
       {open ? (
         <div className="flex flex-col gap-3 border-t border-[var(--line)] p-3" data-testid={testId}>
@@ -161,19 +190,19 @@ export function EdgeBasicInfo({
       <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--surface)] p-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <div className="text-[11px] font-medium text-[var(--muted)]">边详情</div>
-            <div className="mt-0.5 break-all text-[13px] font-semibold text-[var(--ink)]">{title}</div>
+            <div className="text-[12px] font-medium text-[var(--muted)]">边详情</div>
+            <div className="mt-0.5 break-all text-[14px] font-semibold text-[var(--ink)]">{title}</div>
           </div>
           {onDelete ? (
-            <button className="flex-none text-[12px] text-rose-600 hover:underline" onClick={onDelete}>
+            <button className="flex-none text-[13px] text-rose-600 hover:underline" onClick={onDelete}>
               删除{branch ? '分支' : '边'}
             </button>
           ) : null}
         </div>
         {description ? (
-          <div className="text-[12px] leading-relaxed text-[var(--ink-2)]">{description}</div>
+          <div className="text-[13px] leading-relaxed text-[var(--ink-2)]">{description}</div>
         ) : (
-          <div className="font-mono text-[11px] text-[var(--muted)]">{edge.from} → {targetLabel}</div>
+          <div className="font-mono text-[12px] text-[var(--muted)]">{edge.from} → {targetLabel}</div>
         )}
       </div>
     </div>
@@ -186,6 +215,7 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
   const [selectedNodeId, setSelectedNodeId] = useState(nodes[0]?.id ?? '')
   const [selectedEdgeId, setSelectedEdgeId] = useState('')
   const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>({})
+  const [edgeHandles, setEdgeHandles] = useState<EdgeHandleMap>({})
   const [newNode, setNewNode] = useState({ id: '', type: 'template', title: '' })
   const [addNodeOpen, setAddNodeOpen] = useState(false)
   const [inspectorOpen, setInspectorOpen] = useState(true)
@@ -227,8 +257,25 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
             }
           }
         }
+        const rawHandles = raw.edgeHandles && typeof raw.edgeHandles === 'object' && !Array.isArray(raw.edgeHandles)
+          ? (raw.edgeHandles as Record<string, unknown>)
+          : {}
+        const loadedHandles: EdgeHandleMap = {}
+        for (const [edgeId, value] of Object.entries(rawHandles)) {
+          if (!value || typeof value !== 'object') continue
+          const h = value as { sourceHandle?: unknown; targetHandle?: unknown }
+          const sourceHandle = normalizeHandleId(h.sourceHandle)
+          const targetHandle = normalizeHandleId(h.targetHandle)
+          if (sourceHandle || targetHandle) {
+            loadedHandles[edgeId] = {
+              ...(sourceHandle ? { sourceHandle } : {}),
+              ...(targetHandle ? { targetHandle } : {}),
+            }
+          }
+        }
         setPositions(loaded)
-        setLayoutStatus(Object.keys(loaded).length ? 'saved' : 'idle')
+        setEdgeHandles(loadedHandles)
+        setLayoutStatus(Object.keys(loaded).length || Object.keys(loadedHandles).length ? 'saved' : 'idle')
       })
       .catch(() => {
         /* 尚无布局或加载失败：使用默认自动布局 */
@@ -236,13 +283,16 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
     return () => { alive = false }
   }, [agentId])
 
-  const persistPositions = (next: Record<string, { x: number; y: number }>) => {
+  const persistLayout = (nextPositions: Record<string, { x: number; y: number }>, nextHandles: EdgeHandleMap) => {
     if (!agentId) return
     const seq = ++saveSeqRef.current
     setLayoutStatus('saving')
+    const layout = Object.keys(nextHandles).length
+      ? { positions: nextPositions, edgeHandles: nextHandles }
+      : { positions: nextPositions }
     saveChainRef.current = saveChainRef.current.then(async () => {
       try {
-        await saveLayout(agentId, 'main', { positions: next })
+        await saveLayout(agentId, 'main', layout)
         if (seq === saveSeqRef.current) setLayoutStatus('saved')
       } catch {
         if (seq === saveSeqRef.current) setLayoutStatus('error')
@@ -251,7 +301,7 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
   }
 
   useEffect(() => {
-    if (selectedNodeId === '__start__' || selectedNodeId === '__end__') return
+    if (selectedNodeId === '__start__') return
     if (nodes.length && !nodes.some((n) => n.id === selectedNodeId)) setSelectedNodeId(nodes[0].id)
     if (!nodes.length && selectedNodeId) setSelectedNodeId('')
   }, [nodes, selectedNodeId])
@@ -279,14 +329,15 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
   const edge = edgeRef ? edges[edgeRef.edgeIndex] : undefined
   const branch = edge && edgeRef && edgeRef.branchIndex !== null && Array.isArray(edge.to) ? edge.to[edgeRef.branchIndex] : undefined
   const isEntry = node ? spec.graph?.entry === node.id : false
-  const isPseudoNode = selectedNodeId === '__start__' || selectedNodeId === '__end__'
-  const edgeFlowType = edge && typeof edge.type === 'string' && edge.type ? edge.type : 'smoothstep'
+  const isPseudoNode = selectedNodeId === '__start__'
+  const edgeFlowType = normalizeFlowEdgeType(typeof edge?.type === 'string' ? edge.type : undefined)
+  const entryEdgeType = normalizeFlowEdgeType(typeof spec.graph?.entry_edge_type === 'string' ? spec.graph.entry_edge_type : undefined)
 
   const resetNodePosition = (id: string) => {
     const next = { ...positions }
     delete next[id]
     setPositions(next)
-    persistPositions(next)
+    persistLayout(next, edgeHandles)
   }
 
   const updateNode = (patch: Partial<SpecNode>) => {
@@ -428,27 +479,44 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
             selectedNodeId={selectedNodeId}
             selectedEdgeId={selectedEdgeId}
             positions={positions}
+            edgeHandles={edgeHandles}
             onSelectNode={(id) => selectNode(id)}
             onSelectEdge={(id) => selectEdge(id)}
-            onConnect={(source, target) => {
+            onConnect={(source, target, sourceHandle, targetHandle) => {
+              const canAdd = source !== target
+                && nodes.some((n) => n.id === source)
+                && nodes.some((n) => n.id === target)
+                && !edges.some((e) => e.from === source && e.to === target && !e.when)
+              const newEdgeId = `ge:${edges.length}:s`
               update((d) => { addNormalEdge(d, source, target) })
+              if (canAdd) {
+                const nextHandles = mergeEdgeHandles(edgeHandles, newEdgeId, sourceHandle, targetHandle)
+                setEdgeHandles(nextHandles)
+                persistLayout(positions, nextHandles)
+              }
               setSelectedEdgeId('')
             }}
             onNodeDragStop={(id, pos) => {
               const next = { ...positions, [id]: pos }
               setPositions(next)
-              persistPositions(next)
+              persistLayout(next, edgeHandles)
             }}
-            onReconnect={(edgeId, source, target) => {
+            onReconnect={(edgeId, source, target, sourceHandle, targetHandle) => {
               if (isEntryEdgeId(edgeId)) {
                 if (source === '__start__' && nodes.some((n) => n.id === target)) {
                   update((d) => { setEntryNode(d, target) })
+                  const nextHandles = mergeEdgeHandles(edgeHandles, ENTRY_EDGE_HANDLE_KEY, sourceHandle, targetHandle)
+                  setEdgeHandles(nextHandles)
+                  persistLayout(positions, nextHandles)
                 }
                 return
               }
               const ref = parseFlowEdgeId(edgeId)
               if (!ref) return
               update((d) => { reconnectEdge(d, ref.edgeIndex, ref.branchIndex, source, target, Boolean(ref.isDefault)) })
+              const nextHandles = mergeEdgeHandles(edgeHandles, edgeId, sourceHandle, targetHandle)
+              setEdgeHandles(nextHandles)
+              persistLayout(positions, nextHandles)
             }}
           />
 
@@ -456,41 +524,41 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
             <div className="pointer-events-auto flex flex-col items-start gap-1.5">
               <button
                 data-testid="open-add-node"
-                className="flex h-[30px] items-center gap-1 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-2.5 text-[12px] font-medium text-[var(--ink-2)] shadow-sm hover:bg-[var(--bg)]"
+                className="flex h-[30px] items-center gap-1 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-2.5 text-[13px] font-medium text-[var(--ink-2)] shadow-sm hover:bg-[var(--bg)]"
                 onClick={() => setAddNodeOpen((v) => !v)}
               >
                 ＋ 新建节点
               </button>
               {addNodeOpen ? (
                 <div className="flex w-[228px] flex-col gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-3 shadow-lg" data-testid="canvas-add-node-form">
-                  <div className="text-[12px] font-semibold text-[var(--ink)]">新建节点</div>
+                  <div className="text-[13px] font-semibold text-[var(--ink)]">新建节点</div>
                   <input
-                    className={`${inputCls} h-[30px] text-[12px]`}
+                    className={`${inputCls} h-[30px] text-[13px]`}
                     placeholder="节点 id"
                     value={newNode.id}
                     onChange={(e) => setNewNode({ ...newNode, id: e.target.value })}
                   />
-                  <select className={`${inputCls} h-[30px] text-[12px]`} value={newNode.type} onChange={(e) => setNewNode({ ...newNode, type: e.target.value })}>
+                  <select className={`${inputCls} h-[30px] text-[13px]`} value={newNode.type} onChange={(e) => setNewNode({ ...newNode, type: e.target.value })}>
                     {NODE_TYPES.map((t) => (
                       <option key={t} value={t}>{t}</option>
                     ))}
                   </select>
                   <input
-                    className={`${inputCls} h-[30px] text-[12px]`}
+                    className={`${inputCls} h-[30px] text-[13px]`}
                     placeholder="标题（可选）"
                     value={newNode.title}
                     onChange={(e) => setNewNode({ ...newNode, title: e.target.value })}
                   />
                   <div className="flex items-center justify-end gap-1.5">
                     <button
-                      className="h-[28px] rounded-md border border-[var(--line-strong)] px-2 text-[12px] text-[var(--ink-2)]"
+                      className="h-[28px] rounded-md border border-[var(--line-strong)] px-2 text-[13px] text-[var(--ink-2)]"
                       onClick={() => { setAddNodeOpen(false); setNewNode({ id: '', type: 'template', title: '' }) }}
                     >
                       取消
                     </button>
                     <button
                       data-testid="canvas-add-node-submit"
-                      className="h-[28px] rounded-md bg-[var(--primary)] px-2.5 text-[12px] font-medium text-white disabled:opacity-50"
+                      className="h-[28px] rounded-md bg-[var(--primary)] px-2.5 text-[13px] font-medium text-white disabled:opacity-50"
                       disabled={!newNode.id.trim() || nodes.some((n) => n.id === newNode.id.trim())}
                       onClick={addNode}
                     >
@@ -504,19 +572,19 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
               {layoutStatus !== 'idle' ? (
                 <span
                   data-testid="layout-status"
-                  className={`rounded-md bg-[var(--surface)]/95 px-2 py-1 text-[11px] shadow-sm ${
+                  className={`rounded-md bg-[var(--surface)]/95 px-2 py-1 text-[12px] shadow-sm ${
                     layoutStatus === 'error' ? 'text-rose-600' : layoutStatus === 'saved' ? 'text-emerald-700' : 'text-[var(--muted)]'
                   }`}
                 >
                   {layoutStatus === 'saving' ? '布局保存中…' : layoutStatus === 'saved' ? '布局已保存' : '布局保存失败'}
                 </span>
               ) : null}
-              <span className="hidden rounded-md bg-[var(--surface)]/90 px-2 py-1 text-[11px] text-[var(--muted)] shadow-sm md:inline">
+              <span className="hidden rounded-md bg-[var(--surface)]/90 px-2 py-1 text-[12px] text-[var(--muted)] shadow-sm md:inline">
                 拖拽连接点创建边 · 点击节点可添加边
               </span>
               <button
                 data-testid="toggle-inspector"
-                className="flex h-[30px] items-center rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-2.5 text-[12px] font-medium text-[var(--ink-2)] shadow-sm hover:bg-[var(--bg)]"
+                className="flex h-[30px] items-center rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-2.5 text-[13px] font-medium text-[var(--ink-2)] shadow-sm hover:bg-[var(--bg)]"
                 onClick={() => setInspectorOpen((v) => !v)}
               >
                 {inspectorOpen ? '收起属性面板 ›' : '‹ 展开属性面板'}
@@ -533,13 +601,21 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
             <>
               <div className="flex flex-none flex-col border-b border-[var(--line)] bg-[var(--bg)] p-4" data-testid="edge-basic-info">
                 <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--surface)] p-3">
-                  <div className="text-[11px] font-medium text-[var(--muted)]">入口边详情</div>
-                  <div className="break-all text-[13px] font-semibold text-[var(--ink)]">START → {entryEdgeTarget || '（未设置）'}</div>
-                  <div className="text-[11px] text-[var(--muted)]">由 graph.entry 自动生成；拖动端点或修改目标可调整入口节点。</div>
+                  <div className="text-[12px] font-medium text-[var(--muted)]">入口边详情</div>
+                  <div className="break-all text-[14px] font-semibold text-[var(--ink)]">START → {entryEdgeTarget || '（未设置）'}</div>
+                  <div className="text-[12px] text-[var(--muted)]">由 graph.entry 自动生成；拖动端点或修改目标可调整入口节点。</div>
                 </div>
               </div>
               <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4" data-testid="edge-inspector">
                 <Section title="入口边属性">
+                  <F label="线条类型" hint="START → 入口节点的连线样式">
+                    <Select
+                      testId="entry-edge-type"
+                      value={entryEdgeType}
+                      onChange={(v) => update((d) => updateEntryEdgeType(d, v))}
+                      options={EDGE_TYPE_OPTIONS}
+                    />
+                  </F>
                   <F label="入口节点" tip="graph.entry：START 边指向的节点">
                     <Select
                       testId="entry-edge-target"
@@ -573,12 +649,7 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
                         testId="edge-type"
                         value={edgeFlowType}
                         onChange={(v) => update((d) => updateEdgeType(d, edgeRef.edgeIndex, v))}
-                        options={[
-                          { value: 'smoothstep', label: '折线曲线（smoothstep）' },
-                          { value: 'bezier', label: '贝塞尔曲线（bezier）' },
-                          { value: 'straight', label: '直线（straight）' },
-                          { value: 'step', label: '直角折线（step）' },
-                        ]}
+                        options={EDGE_TYPE_OPTIONS}
                       />
                     </F>
                     <div className="grid grid-cols-2 gap-2">
@@ -632,37 +703,29 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
               <div className="flex flex-none flex-col border-b border-[var(--line)] bg-[var(--bg)] p-4" data-testid="node-basic-info">
                 <div className="flex w-full flex-col gap-2.5 rounded-lg border border-[var(--line)] bg-[var(--surface)] p-3">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-medium text-[var(--muted)]">{selectedNodeId === '__start__' ? '虚拟起点' : '虚拟终点'}</span>
-                    <button data-testid="reset-pseudo-position" className="text-[12px] text-[var(--primary)] hover:underline" onClick={() => resetNodePosition(selectedNodeId)}>重置位置</button>
+                    <span className="text-[12px] font-medium text-[var(--muted)]">虚拟起点</span>
+                    <button data-testid="reset-pseudo-position" className="text-[13px] text-[var(--primary)] hover:underline" onClick={() => resetNodePosition(selectedNodeId)}>重置位置</button>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="text-[13px] font-semibold text-[var(--ink)]">{selectedNodeId === '__start__' ? 'START' : 'END'}</span>
-                    <span className="rounded border px-1.5 py-0.5 text-[11px]" style={{ borderColor: NODE_KIND_STYLE[selectedNodeId === '__start__' ? 'start' : 'end'].border, background: NODE_KIND_STYLE[selectedNodeId === '__start__' ? 'start' : 'end'].bg, color: NODE_KIND_STYLE[selectedNodeId === '__start__' ? 'start' : 'end'].color }}>{selectedNodeId}</span>
+                    <span className="text-[14px] font-semibold text-[var(--ink)]">START</span>
+                    <span className="rounded border px-1.5 py-0.5 text-[12px]" style={{ borderColor: NODE_KIND_STYLE.start.border, background: NODE_KIND_STYLE.start.bg, color: NODE_KIND_STYLE.start.color }}>{selectedNodeId}</span>
                   </div>
-                  <div className="text-[12px] leading-relaxed text-[var(--ink-2)]">
-                    {selectedNodeId === '__start__'
-                      ? '画布虚拟起点，可拖动调整位置；其出边由 graph.entry 决定，可在入口边检查器或下方选择入口节点。'
-                      : '画布虚拟终点，可拖动/选中/重置位置；用于展示流程收束位置，不参与 AgentSpec 校验与执行。'}
+                  <div className="text-[13px] leading-relaxed text-[var(--ink-2)]">
+                    画布虚拟起点，可拖动调整位置；其出边由 graph.entry 决定，可在入口边检查器或下方选择入口节点。流程终点由 type=end 的节点表示。
                   </div>
                 </div>
               </div>
               <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4" data-testid="pseudo-node-inspector">
-                {selectedNodeId === '__start__' ? (
-                  <Section title="入口设置">
-                    <F label="入口节点" hint="graph.entry">
-                      <Select
-                        testId="pseudo-entry-target"
-                        value={spec.graph?.entry ?? ''}
-                        onChange={(v) => update((d) => { setEntryNode(d, v) })}
-                        options={[{ value: '', label: '（未设置）' }, ...nodes.map((n) => ({ value: n.id, label: n.title ? `${n.title}（${n.id}）` : n.id }))]}
-                      />
-                    </F>
-                  </Section>
-                ) : (
-                  <Section title="终点说明">
-                    <div className="text-[12px] text-[var(--ink-2)]">节点执行到结束节点（type=end）后流程终止；END 节点仅用于可视化占位，可自由拖动并保存布局位置。</div>
-                  </Section>
-                )}
+                <Section title="入口设置">
+                  <F label="入口节点" hint="graph.entry">
+                    <Select
+                      testId="pseudo-entry-target"
+                      value={spec.graph?.entry ?? ''}
+                      onChange={(v) => update((d) => { setEntryNode(d, v) })}
+                      options={[{ value: '', label: '（未设置）' }, ...nodes.map((n) => ({ value: n.id, label: n.title ? `${n.title}（${n.id}）` : n.id }))]}
+                    />
+                  </F>
+                </Section>
               </div>
             </>
           ) : node ? (
@@ -671,11 +734,11 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
               <div className="flex flex-none border-b border-[var(--line)] bg-[var(--bg)] p-4" data-testid="node-basic-info">
                 <div className="flex w-full flex-col gap-2.5 rounded-lg border border-[var(--line)] bg-[var(--surface)] p-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium text-[var(--muted)]">节点信息</span>
+                  <span className="text-[12px] font-medium text-[var(--muted)]">节点信息</span>
                   <div className="flex items-center gap-2">
                     <button
                       data-testid="set-entry"
-                      className="rounded-md border border-amber-300 bg-[var(--warning-weak)] px-2 py-0.5 text-[11px] font-medium text-[var(--warning)] disabled:opacity-80"
+                      className="rounded-md border border-amber-300 bg-[var(--warning-weak)] px-2 py-0.5 text-[12px] font-medium text-[var(--warning)] disabled:opacity-80"
                       disabled={isEntry}
                       onClick={() => update((d) => setEntryNode(d, node.id))}
                     >
@@ -683,7 +746,7 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
                     </button>
                     <button
                       data-testid="delete-node"
-                      className="text-[12px] text-rose-600 hover:underline"
+                      className="text-[13px] text-rose-600 hover:underline"
                       onClick={() => setConfirmDeleteNode(true)}
                     >
                       删除节点
@@ -691,7 +754,7 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
                   </div>
                 </div>
                 {confirmDeleteNode ? (
-                  <div className="flex items-center justify-between gap-2 rounded-md border border-rose-200 bg-rose-50 px-2 py-1.5 text-[12px] text-rose-700">
+                  <div className="flex items-center justify-between gap-2 rounded-md border border-rose-200 bg-rose-50 px-2 py-1.5 text-[13px] text-rose-700">
                     <span>确认删除节点 <span className="font-mono">{node.id}</span>？相关边也会移除。</span>
                     <span className="flex flex-none items-center gap-2">
                       <button data-testid="confirm-delete-node" className="font-medium hover:underline" onClick={deleteNode}>确认</button>
@@ -703,9 +766,9 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
                   label="节点标题"
                   labelExtra={
                     <>
-                      <span className="truncate font-mono text-[11px] font-normal text-[var(--ink-2)]">(ID:{node.id})</span>
+                      <span className="truncate font-mono text-[12px] font-normal text-[var(--ink-2)]">(ID:{node.id})</span>
                       <span
-                        className="flex-none rounded border px-1.5 py-0.5 text-[11px] font-normal"
+                        className="flex-none rounded border px-1.5 py-0.5 text-[12px] font-normal"
                         style={{
                           borderColor: NODE_KIND_STYLE[node.type as NodeKind]?.border ?? NODE_KIND_STYLE.agent.border,
                           background: NODE_KIND_STYLE[node.type as NodeKind]?.bg ?? NODE_KIND_STYLE.agent.bg,
@@ -719,12 +782,15 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
                 >
                   <TextInput value={node.title ?? ''} placeholder={node.id} onChange={(v) => updateNode({ title: v })} />
                 </F>
+                <F label="节点描述" hint="可选，说明节点职责">
+                  <TextInput rows={2} value={node.description ?? ''} onChange={(v) => updateNode({ description: v })} />
+                </F>
                 <div className="flex flex-col gap-1.5 border-t border-[var(--line)] pt-2">
-                  <div className="text-[11px] font-medium text-[var(--ink-2)]">从该节点添加边</div>
+                  <div className="text-[12px] font-medium text-[var(--ink-2)]">从该节点添加边</div>
                   <div className="flex items-center gap-1.5">
                     <select
                       data-testid="add-edge-target"
-                      className={`${inputCls} h-[30px] min-w-0 flex-1 text-[12px]`}
+                      className={`${inputCls} h-[30px] min-w-0 flex-1 text-[13px]`}
                       value={addEdgeTarget}
                       disabled={nodes.filter((n) => n.id !== node.id).length === 0}
                       onChange={(e) => setAddEdgeTarget(e.target.value)}
@@ -736,7 +802,7 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
                     </select>
                     <button
                       data-testid="add-edge-from-node"
-                      className="h-[30px] flex-none rounded-md bg-[var(--primary)] px-2.5 text-[12px] font-medium text-white disabled:opacity-50"
+                      className="h-[30px] flex-none rounded-md bg-[var(--primary)] px-2.5 text-[13px] font-medium text-white disabled:opacity-50"
                       disabled={!addEdgeTarget}
                       onClick={addEdgeFromNode}
                     >
@@ -744,7 +810,7 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
                     </button>
                   </div>
                   {nodes.filter((n) => n.id !== node.id).length === 0 ? (
-                    <div className="text-[11px] text-[var(--muted)]">请先在画布中新建其他节点，再添加边。</div>
+                    <div className="text-[12px] text-[var(--muted)]">请先在画布中新建其他节点，再添加边。</div>
                   ) : null}
                 </div>
                 </div>
@@ -791,6 +857,16 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
                           onChange={(next) => updateNode({ tools: next })}
                         />
                       </F>
+                      <F label="中间件" hint="下拉多选；引用「中间件」模块中的类型配置" full>
+                        <ToolMultiSelect
+                          testId="node-middleware-multiselect"
+                          optionPrefix="middleware-option"
+                          placeholder="选择中间件（可多选）"
+                          value={(node.middleware ?? []) as string[]}
+                          options={[...new Set([...(spec.middleware ?? []).map((m) => String(m.type)), ...((node.middleware ?? []) as string[])])].map((id) => ({ id }))}
+                          onChange={(next) => updateNode({ middleware: next })}
+                        />
+                      </F>
                     </div>
                   </Section>
 
@@ -804,9 +880,24 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
                           onChange={(v) => updateNode({ prompt_template: v })}
                         />
                       </F>
+                      <div className="grid grid-cols-2 gap-3">
+                        <F label="审批类型（kind）">
+                          <Select
+                            value={String((node as Record<string, unknown>).kind ?? 'approve')}
+                            onChange={(v) => updateNode({ kind: v } as Partial<SpecNode>)}
+                            options={['approve', 'review', 'collect_input', 'handoff'].map((k) => ({ value: k, label: k }))}
+                          />
+                        </F>
+                        <F label="上下文来源（payload_from）" hint="如 messages">
+                          <TextInput value={String((node as Record<string, unknown>).payload_from ?? '')} onChange={(v) => updateNode({ payload_from: v } as Partial<SpecNode>)} />
+                        </F>
+                      </div>
+                      <F label="超时策略（on_timeout）" hint="超时后跳转的节点 id 或策略名">
+                        <TextInput value={String((node as Record<string, unknown>).on_timeout ?? '')} onChange={(v) => updateNode({ on_timeout: v || null } as Partial<SpecNode>)} />
+                      </F>
                       <F label="人工响应 Schema（response_schema）" hint="仅 human 节点使用；审批表单据此渲染">
                         {node.response_schema == null ? (
-                          <div className="flex items-center justify-between gap-2 rounded-md border border-amber-200 bg-[var(--warning-weak)] px-2 py-1.5 text-[11px] text-[var(--warning)]">
+                          <div className="flex items-center justify-between gap-2 rounded-md border border-amber-200 bg-[var(--warning-weak)] px-2 py-1.5 text-[12px] text-[var(--warning)]">
                             <span>未配置时以下为默认预设，修改后才会写入 spec。</span>
                             <button
                               type="button"
@@ -913,11 +1004,11 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
 
                         <div className="flex flex-col gap-2 border-t border-[var(--line)] pt-3">
                           <div className="flex items-center justify-between">
-                            <span className="text-[12px] font-semibold text-[var(--ink)]">子 Agent（subagents）</span>
+                            <span className="text-[13px] font-semibold text-[var(--ink)]">子 Agent（subagents）</span>
                             <button
                               type="button"
                               data-testid="deep-add-subagent"
-                              className="rounded-md bg-[var(--primary)] px-2 py-1 text-[12px] font-medium text-white"
+                              className="rounded-md bg-[var(--primary)] px-2 py-1 text-[13px] font-medium text-white"
                               onClick={() => updateSubagents((list) => [...list, { name: `subagent_${list.length + 1}`, description: '', prompt: '', tools: [] }])}
                             >
                               添加子 Agent
@@ -927,9 +1018,9 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
                             const subTools = Array.isArray(sub.tools) ? (sub.tools as unknown[]).map(String) : []
                             return (
                               <div key={idx} className="flex flex-col gap-2 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-2" data-testid={`deep-subagent-${idx}`}>
-                                <div className="flex items-center justify-between text-[11px] text-[var(--muted)]">
+                                <div className="flex items-center justify-between text-[12px] text-[var(--muted)]">
                                   <span>子 Agent #{idx + 1}</span>
-                                  <button type="button" className="text-[12px] text-rose-600" onClick={() => updateSubagents((list) => list.filter((_, i) => i !== idx))}>删除</button>
+                                  <button type="button" className="text-[13px] text-rose-600" onClick={() => updateSubagents((list) => list.filter((_, i) => i !== idx))}>删除</button>
                                 </div>
                                 <div className="grid grid-cols-2 gap-2">
                                   <F label="名称（name）">
@@ -963,16 +1054,16 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
                               </div>
                             )
                           })}
-                          {!subagents.length ? <div className="text-[12px] text-[var(--muted)]">暂无子 Agent</div> : null}
+                          {!subagents.length ? <div className="text-[13px] text-[var(--muted)]">暂无子 Agent</div> : null}
                         </div>
 
                         <div className="flex flex-col gap-2 border-t border-[var(--line)] pt-3">
                           <div className="flex items-center justify-between">
-                            <span className="text-[12px] font-semibold text-[var(--ink)]">权限规则（permissions，first-match-wins）</span>
+                            <span className="text-[13px] font-semibold text-[var(--ink)]">权限规则（permissions，first-match-wins）</span>
                             <button
                               type="button"
                               data-testid="deep-add-permission"
-                              className="rounded-md bg-[var(--primary)] px-2 py-1 text-[12px] font-medium text-white"
+                              className="rounded-md bg-[var(--primary)] px-2 py-1 text-[13px] font-medium text-white"
                               onClick={() => updateNode({ permissions: [...permissions, { operations: ['read'], paths: ['/workspace/**'], mode: 'allow' }] })}
                             >
                               添加规则
@@ -983,7 +1074,7 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
                             const paths = Array.isArray(perm.paths) ? (perm.paths as unknown[]).map(String) : []
                             return (
                               <div key={idx} className="flex flex-col gap-2 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-2" data-testid={`deep-permission-${idx}`}>
-                                <div className="flex items-center gap-3 text-[12px]">
+                                <div className="flex items-center gap-3 text-[13px]">
                                   <label className="flex items-center gap-1">
                                     <input
                                       type="checkbox"
@@ -1007,7 +1098,7 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
                                     写
                                   </label>
                                   <span className="ml-auto" />
-                                  <button type="button" className="text-[12px] text-rose-600" onClick={() => updateNode({ permissions: permissions.filter((_, i) => i !== idx) })}>删除</button>
+                                  <button type="button" className="text-[13px] text-rose-600" onClick={() => updateNode({ permissions: permissions.filter((_, i) => i !== idx) })}>删除</button>
                                 </div>
                                 <div className="grid grid-cols-[1fr_120px] gap-2">
                                   <TextInput
@@ -1029,19 +1120,19 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
                               </div>
                             )
                           })}
-                          {!permissions.length ? <div className="text-[12px] text-[var(--muted)]">暂无权限规则（默认 allow）</div> : null}
+                          {!permissions.length ? <div className="text-[13px] text-[var(--muted)]">暂无权限规则（默认 allow）</div> : null}
                         </div>
 
                         <div className="flex flex-col gap-2 border-t border-[var(--line)] pt-3">
                           <div className="flex items-center justify-between">
-                            <span className="text-[12px] font-semibold text-[var(--ink)]">Rubric 自评</span>
+                            <span className="text-[13px] font-semibold text-[var(--ink)]">Rubric 自评</span>
                             {rubric ? (
-                              <button type="button" className="text-[12px] text-rose-600" onClick={() => updateNode({ rubric: null })}>移除 Rubric</button>
+                              <button type="button" className="text-[13px] text-rose-600" onClick={() => updateNode({ rubric: null })}>移除 Rubric</button>
                             ) : (
                               <button
                                 type="button"
                                 data-testid="deep-add-rubric"
-                                className="rounded-md bg-[var(--primary)] px-2 py-1 text-[12px] font-medium text-white"
+                                className="rounded-md bg-[var(--primary)] px-2 py-1 text-[13px] font-medium text-white"
                                 onClick={() => updateNode({ rubric: { criteria: ['回答清晰'], max_iterations: 2 } })}
                               >
                                 启用 Rubric
@@ -1102,8 +1193,78 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
                     )
                   })() : null}
 
+                  {node.type === 'handoff' ? (
+                    <Section title="转人工配置">
+                      <div className="grid grid-cols-2 gap-3">
+                        <F label="队列（queue）"><TextInput value={String((node as Record<string, unknown>).queue ?? '')} onChange={(v) => updateNode({ queue: v } as Partial<SpecNode>)} /></F>
+                        <F label="原因（reason）"><TextInput value={String((node as Record<string, unknown>).reason ?? '')} onChange={(v) => updateNode({ reason: v } as Partial<SpecNode>)} /></F>
+                      </div>
+                      <F label="回复消息（message）"><TextInput rows={2} value={String((node as Record<string, unknown>).message ?? '')} onChange={(v) => updateNode({ message: v } as Partial<SpecNode>)} /></F>
+                    </Section>
+                  ) : null}
+
+                  {node.type === 'retrieval' ? (() => {
+                    const retrieverIds = [...new Set([...(spec.retrievers ?? []).map((r) => String(r.id)), ...((node.retrievers ?? []) as string[])])]
+                    const retrieval = node as Record<string, unknown>
+                    return (
+                      <Section title="检索配置">
+                        <F label="检索器（多选）" hint="引用「检索器」模块中的 id">
+                          <ToolMultiSelect
+                            testId="node-retrievers-multiselect"
+                            optionPrefix="retriever-option"
+                            placeholder="选择检索器（可多选）"
+                            value={(node.retrievers ?? []) as string[]}
+                            options={retrieverIds.map((id) => ({ id }))}
+                            onChange={(next) => updateNode({ retrievers: next } as Partial<SpecNode>)}
+                          />
+                        </F>
+                        <div className="grid grid-cols-3 gap-3">
+                          <F label="查询来源（query_from）" hint="state 字段或模板">
+                            <TextInput value={String(retrieval.query_from ?? 'last_user_message')} onChange={(v) => updateNode({ query_from: v } as Partial<SpecNode>)} />
+                          </F>
+                          <F label="top_k"><TextInput type="number" value={String(retrieval.top_k ?? '')} onChange={(v) => updateNode({ top_k: v === '' ? null : Number(v) } as Partial<SpecNode>)} /></F>
+                          <F label="min_score"><TextInput type="number" value={String(retrieval.min_score ?? '')} onChange={(v) => updateNode({ min_score: v === '' ? null : Number(v) } as Partial<SpecNode>)} /></F>
+                        </div>
+                        <Switch checked={Boolean(retrieval.rerank)} onChange={(v) => updateNode({ rerank: v } as Partial<SpecNode>)} label="启用 rerank / 证据融合" />
+                        <F label="融合配置（fusion JSON）" hint="enabled / alpha / beta / gamma / min_final_score / top_k">
+                          <JsonTextarea value={retrieval.fusion ?? {}} onChange={(v) => updateNode({ fusion: v ?? null } as Partial<SpecNode>)} rows={4} />
+                        </F>
+                      </Section>
+                    )
+                  })() : null}
+
+                  {node.type === 'condition' ? (
+                    <Section title="条件配置">
+                      <F label="表达式（expr）" hint="安全表达式，如 state.intent == 'account'">
+                        <TextInput mono value={String((node as Record<string, unknown>).expr ?? '')} onChange={(v) => updateNode({ expr: v } as Partial<SpecNode>)} />
+                      </F>
+                      <F label="分支（cases JSON）" hint="[{ when, to }, ...]">
+                        <JsonTextarea value={(node as Record<string, unknown>).cases ?? []} onChange={(v) => updateNode({ cases: Array.isArray(v) ? v : [] } as Partial<SpecNode>)} rows={4} />
+                      </F>
+                    </Section>
+                  ) : null}
+
+                  {node.type === 'subgraph' ? (
+                    <Section title="子图配置">
+                      <F label="子图引用（ref）" hint="引用 spec.subgraphs 中的 id">
+                        <Select
+                          value={String((node as Record<string, unknown>).ref ?? '')}
+                          onChange={(v) => updateNode({ ref: v || null } as Partial<SpecNode>)}
+                          options={[{ value: '', label: '（未选择）' }, ...(((spec.subgraphs ?? []) as Array<Record<string, unknown>>).map((sg) => ({ value: String(sg.id ?? ''), label: String(sg.id ?? '') })))]}
+                        />
+                      </F>
+                    </Section>
+                  ) : null}
+
                   {node.type === 'router' ? (
                     <Section title="路由规则（Router）" testId="router-rules-editor">
+                      <F label="路由模式（mode）" hint="llm_rules / keyword / expr">
+                        <Select
+                          value={String((node as Record<string, unknown>).mode ?? 'llm_rules')}
+                          onChange={(v) => updateNode({ mode: v } as Partial<SpecNode>)}
+                          options={['llm_rules', 'keyword', 'expr'].map((m) => ({ value: m, label: m }))}
+                        />
+                      </F>
                       <div className="flex items-center justify-between">
                         <F label="默认分支" hint="未命中任何规则时">
                           <Select
@@ -1113,7 +1274,7 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
                           />
                         </F>
                         <button
-                          className="mt-5 flex-none rounded-md bg-[var(--primary)] px-2 py-1 text-[12px] font-medium text-white"
+                          className="mt-5 flex-none rounded-md bg-[var(--primary)] px-2 py-1 text-[13px] font-medium text-white"
                           onClick={() => setRouterRules((rules) => [...rules, { when: '', to: nodes[0]?.id ?? '', priority: 0 }])}
                         >
                           添加规则
@@ -1122,9 +1283,9 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
                       <div className="flex flex-col gap-2">
                         {(node.rules ?? []).map((rule, i) => (
                           <div key={i} className="flex flex-col gap-2 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-2">
-                            <div className="flex items-center justify-between text-[11px] text-[var(--muted)]">
+                            <div className="flex items-center justify-between text-[12px] text-[var(--muted)]">
                               <span>规则 #{i + 1}</span>
-                              <button className="text-[12px] text-rose-600" onClick={() => setRouterRules((rules) => rules.filter((_, idx) => idx !== i))}>删除</button>
+                              <button className="text-[13px] text-rose-600" onClick={() => setRouterRules((rules) => rules.filter((_, idx) => idx !== i))}>删除</button>
                             </div>
                             <TextInput
                               placeholder="when（自然语言规则）"
@@ -1146,7 +1307,7 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
                             </div>
                           </div>
                         ))}
-                        {!(node.rules ?? []).length ? <div className="text-[12px] text-[var(--muted)]">暂无规则：未命中时走默认分支</div> : null}
+                        {!(node.rules ?? []).length ? <div className="text-[13px] text-[var(--muted)]">暂无规则：未命中时走默认分支</div> : null}
                       </div>
                     </Section>
                   ) : null}
@@ -1156,7 +1317,7 @@ export default function GraphModule({ spec, update, agentId }: ModuleProps) {
               </div>
             </>
           ) : (
-            <div className="p-4 text-[12px] text-[var(--muted)]">在画布中选择节点或边进行编辑。</div>
+            <div className="p-4 text-[13px] text-[var(--muted)]">在画布中选择节点或边进行编辑。</div>
           )}
         </div>
       ) : null}

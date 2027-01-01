@@ -30,12 +30,25 @@ describe('graphModel.specToFlow', () => {
       'intent_router',
       'approval',
       'finish',
-      '__end__',
     ])
     expect(edges).toHaveLength(5)
     const branch = edges.filter((e) => e.source === 'intent_router')
     expect(branch.map((e) => e.target)).toEqual(['approval', 'finish'])
     expect(branch.map((e) => e.label)).toEqual(['account', 'knowledge'])
+    // 默认线条类型为贝塞尔曲线；入口边与普通边均支持单独指定
+    const entry = edges.find((e) => e.id === 'e:__start__:load_context')
+    expect((entry?.data as { flowType?: string } | undefined)?.flowType).toBe('bezier')
+    expect((branch[0]?.data as { flowType?: string } | undefined)?.flowType).toBe('bezier')
+    const typed = specToFlow({
+      graph: {
+        entry: 'a',
+        entry_edge_type: 'straight',
+        nodes: [{ id: 'a', type: 'llm' }, { id: 'b', type: 'end' }],
+        edges: [{ from: 'a', to: 'b', type: 'smoothstep' }],
+      },
+    })
+    expect((typed.edges.find((e) => e.id === 'e:__start__:a')?.data as { flowType?: string } | undefined)?.flowType).toBe('straight')
+    expect((typed.edges.find((e) => e.id === 'ge:0:s')?.data as { flowType?: string } | undefined)?.flowType).toBe('smoothstep')
   })
 })
 
@@ -43,6 +56,19 @@ describe('GraphCanvas', () => {
   it('AC-P0-06: 渲染画布容器与 React Flow 控件', () => {
     render(<GraphCanvas spec={SPEC} />)
     expect(screen.getByTestId('graph-canvas')).toBeInTheDocument()
+  })
+
+  it('AC-P2-14: 每个节点四边中点提供连接点并支持边连接点覆盖', () => {
+    const { container } = render(
+      <GraphCanvas
+        spec={SPEC}
+        edgeHandles={{ 'ge:0:s': { sourceHandle: 'h-right', targetHandle: 'h-left' } }}
+      />,
+    )
+    expect(container.querySelectorAll('[data-handle-side="h-left"]').length).toBeGreaterThan(0)
+    expect(container.querySelectorAll('[data-handle-side="h-right"]').length).toBeGreaterThan(0)
+    expect(container.querySelectorAll('[data-handle-side="h-top"]').length).toBeGreaterThan(0)
+    expect(container.querySelectorAll('[data-handle-side="h-bottom"]').length).toBeGreaterThan(0)
   })
 })
 

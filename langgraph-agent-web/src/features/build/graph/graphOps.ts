@@ -1,4 +1,5 @@
 import type { AgentSpecDoc, SpecEdge } from '../../../shared/api/types'
+import { DEFAULT_FLOW_EDGE_TYPE, normalizeFlowEdgeType } from './graphModel'
 
 /** 以下均为「原地修改 draft spec」的纯领域操作，供工作台 update(mutator) 使用。 */
 
@@ -122,13 +123,22 @@ export function updateEdgeSource(spec: AgentSpecDoc, edgeIndex: number, source: 
   edge.from = source
 }
 
-/** 更新线条显示类型（smoothstep / bezier / straight / step）。 */
+/** 更新线条显示类型（bezier 为默认；smoothstep / straight / step）。 */
 export function updateEdgeType(spec: AgentSpecDoc, edgeIndex: number, type: string): void {
   const graph = ensureGraph(spec)
   const edge = graph.edges?.[edgeIndex]
   if (!edge) return
-  if (!type || type === 'smoothstep') delete edge.type
-  else edge.type = type
+  const normalized = normalizeFlowEdgeType(type)
+  if (normalized === DEFAULT_FLOW_EDGE_TYPE) delete edge.type
+  else edge.type = normalized
+}
+
+/** 更新 START → entry 入口边的线条显示类型。 */
+export function updateEntryEdgeType(spec: AgentSpecDoc, type: string): void {
+  const graph = ensureGraph(spec)
+  const normalized = normalizeFlowEdgeType(type)
+  if (normalized === DEFAULT_FLOW_EDGE_TYPE) delete graph.entry_edge_type
+  else graph.entry_edge_type = normalized
 }
 
 /** 拖拽连线端点重连：更新 source/target。 */

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import type { AgentSpecDoc } from '../../../shared/api/types'
-import { addNormalEdge, reconnectEdge, removeEdgeAt, removeNodeById, setEdgeDefault, setEntryNode, updateEdgeSource, updateEdgeTarget, updateEdgeType, updateEdgeWhen } from './graphOps'
-import { parseFlowEdgeId, specToFlow } from './graphModel'
+import { addNormalEdge, reconnectEdge, removeEdgeAt, removeNodeById, setEdgeDefault, setEntryNode, updateEdgeSource, updateEdgeTarget, updateEdgeType, updateEdgeWhen, updateEntryEdgeType } from './graphOps'
+import { normalizeFlowEdgeType, parseFlowEdgeId, specToFlow } from './graphModel'
 
 function baseSpec(): AgentSpecDoc {
   return {
@@ -77,7 +77,16 @@ describe('graphOps 边类型/端点/重连（AC-P2-14）', () => {
     updateEdgeType(spec, 1, 'straight')
     expect(spec.graph?.edges?.[1]?.type).toBe('straight')
     updateEdgeType(spec, 1, 'smoothstep')
+    expect(spec.graph?.edges?.[1]?.type).toBe('smoothstep')
+    updateEdgeType(spec, 1, 'bezier')
     expect(spec.graph?.edges?.[1]?.type).toBeUndefined()
+
+    updateEntryEdgeType(spec, 'straight')
+    expect(spec.graph?.entry_edge_type).toBe('straight')
+    updateEntryEdgeType(spec, 'bezier')
+    expect(spec.graph?.entry_edge_type).toBeUndefined()
+    expect(normalizeFlowEdgeType(undefined)).toBe('bezier')
+    expect(normalizeFlowEdgeType('default')).toBe('bezier')
 
     updateEdgeTarget(spec, 0, 0, 'a')
     const branches = (spec.graph?.edges?.[0]?.to as Array<{ to?: string }> | undefined) ?? []

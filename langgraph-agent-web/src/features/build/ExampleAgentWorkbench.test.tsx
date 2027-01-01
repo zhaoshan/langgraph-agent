@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import type { AgentSpecDoc } from '../../shared/api/types'
 import { installFetch } from '../../test/mockApi'
+import AgentLayout from '../../app/AgentLayout'
 import BuildPage from './BuildPage'
 import { useBuildStore } from './buildStore'
 
@@ -32,7 +33,9 @@ function renderPage() {
   return render(
     <MemoryRouter initialEntries={[`/agents/${AGENT_ID}/build`]}>
       <Routes>
-        <Route path="/agents/:agentId/build" element={<BuildPage />} />
+        <Route path="/agents/:agentId" element={<AgentLayout />}>
+          <Route path="build" element={<BuildPage />} />
+        </Route>
       </Routes>
     </MemoryRouter>,
   )
@@ -93,7 +96,7 @@ describe('示例 Agent 工作台可行性', () => {
 
     // human 节点展示 prompt_template 与 response_schema
     fireEvent.click(screen.getByTestId('canvas-node-approval'))
-    expect(screen.getByDisplayValue('是否批准执行：{{pending_tool_call}}')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('是否批准执行账户/退款相关操作？批准后 Agent 将查询账户并按用户请求创建退款单。')).toBeInTheDocument()
     expect(screen.getByText('人工响应 Schema（response_schema）')).toBeInTheDocument()
 
     // 状态通道：5 个通道及 reducer 可见
@@ -104,13 +107,14 @@ describe('示例 Agent 工作台可行性', () => {
     fireEvent.click(screen.getByTestId('channel-item-customer_profile'))
     expect(screen.getByDisplayValue('merge')).toBeInTheDocument()
 
-    // 工具：4 个工具及 HTTP config 可见
+    // 工具：4 个工具及 HTTP config 可见（builtin 工具 + HTTP 工具）
     fireEvent.click(screen.getByTestId('module-tools'))
-    for (const t of ['search_kb', 'get_account', 'create_refund', 'webfetch']) {
+    for (const t of ['memory_search', 'get_account', 'create_refund', 'tavily_search']) {
       expect(screen.getByTestId(`tool-item-${t}`)).toBeInTheDocument()
     }
     fireEvent.click(screen.getByTestId('tool-item-get_account'))
-    expect(screen.getByDisplayValue(/api\.example\.com/)).toBeInTheDocument()
+    expect(screen.getByTestId('tool-http-method')).toHaveValue('GET')
+    expect(screen.getByTestId('tool-http-url')).toHaveValue('http://127.0.0.1:8310/accounts/{customer_id}')
 
     // 运行设置
     fireEvent.click(screen.getByTestId('module-runtime'))
@@ -137,10 +141,10 @@ describe('示例 Agent 工作台可行性', () => {
     // 节点未在 UI 暴露的字段不丢失
     const knowledge = saved?.graph?.nodes?.find((n) => n.id === 'knowledge_agent')
     expect(knowledge?.title).toBe('知识问答 Agent X')
-    expect(knowledge?.middleware).toEqual(['summarization', 'tool_error', 'tool_retry', 'model_fallback'])
+    expect(knowledge?.middleware).toEqual(['summarization', 'tool_error', 'tool_retry', 'model_retry', 'model_fallback', 'pii'])
     expect(knowledge?.model).toBe('default')
     expect(knowledge?.prompt).toBe('p_system')
-    expect(knowledge?.tools).toEqual(['search_kb', 'webfetch'])
+    expect(knowledge?.tools).toEqual(['tavily_search'])
     expect(knowledge?.max_iterations).toBe(6)
     const approval = saved?.graph?.nodes?.find((n) => n.id === 'approval')
     expect(approval?.kind).toBe('approve')
@@ -148,7 +152,8 @@ describe('示例 Agent 工作台可行性', () => {
     expect(approval?.on_timeout).toBe('transfer')
     expect(approval?.response_schema).toEqual(EXAMPLE_SPEC.graph?.nodes?.find((n) => n.id === 'approval')?.response_schema)
     const loadMemory = saved?.graph?.nodes?.find((n) => n.id === 'load_memory')
-    expect(loadMemory?.function).toBe('load_customer_profile')
+    expect(loadMemory?.type).toBe('tool')
+    expect(loadMemory?.tools).toEqual(['memory_search'])
     expect(saved?.graph?.edges).toEqual(EXAMPLE_SPEC.graph?.edges)
   })
 })

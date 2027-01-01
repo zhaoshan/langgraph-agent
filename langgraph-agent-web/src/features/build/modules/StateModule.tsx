@@ -41,13 +41,13 @@ export default function StateModule({ spec, update }: ModuleProps) {
       <div className="flex w-[308px] flex-none flex-col border-r border-[var(--line)] bg-[var(--surface)]">
         <div className="flex flex-none flex-col gap-2 border-b border-[var(--line)] p-3">
           <div className="flex items-center justify-between">
-            <span className="text-[13px] font-semibold text-[var(--ink)]">状态通道（State Channels）</span>
-            <span className="rounded-full bg-[var(--bg)] px-1.5 text-[10px] text-[var(--muted)]">{channels.length}</span>
+            <span className="text-[14px] font-semibold text-[var(--ink)]">状态通道（State Channels）</span>
+            <span className="rounded-full bg-[var(--bg)] px-1.5 text-[11px] text-[var(--muted)]">{channels.length}</span>
           </div>
-          <input className={`${inputCls} h-[28px] text-[12px]`} placeholder="搜索通道名 / 描述" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input className={`${inputCls} h-[28px] text-[13px]`} placeholder="搜索通道名 / 描述" value={search} onChange={(e) => setSearch(e.target.value)} />
           <div className="flex gap-1.5">
             <button
-              className="h-[26px] flex-1 rounded-md bg-[var(--primary)] px-2 text-[11px] font-medium text-white"
+              className="h-[26px] flex-1 rounded-md bg-[var(--primary)] px-2 text-[12px] font-medium text-white"
               onClick={() => {
                 let n = channels.length + 1
                 while (channels.some((c) => c.name === `channel_${n}`)) n += 1
@@ -59,7 +59,7 @@ export default function StateModule({ spec, update }: ModuleProps) {
               ＋ 添加通道
             </button>
             <button
-              className="h-[26px] flex-1 rounded-md border border-[var(--primary-line)] bg-[var(--primary-weak)] px-2 text-[11px] font-medium text-[var(--primary)]"
+              className="h-[26px] flex-1 rounded-md border border-[var(--primary-line)] bg-[var(--primary-weak)] px-2 text-[12px] font-medium text-[var(--primary)]"
               onClick={() => update((d) => { ensureCoreChannels(d) })}
             >
               补全核心通道预设
@@ -73,23 +73,23 @@ export default function StateModule({ spec, update }: ModuleProps) {
               <button
                 key={ch.name}
                 data-testid={`channel-item-${ch.name}`}
-                className={`flex flex-col gap-1 rounded-lg border px-2.5 py-2 text-left text-[12px] transition-colors ${
+                className={`flex flex-col gap-1 rounded-lg border px-2.5 py-2 text-left text-[13px] transition-colors ${
                   active ? 'border-[var(--primary-line)] bg-[var(--primary-weak)]' : 'border-transparent hover:border-[var(--line)] hover:bg-[var(--bg)]'
                 }`}
                 onClick={() => setSelectedName(ch.name)}
               >
                 <div className="flex items-center gap-1.5">
-                  <span className={`min-w-0 flex-1 truncate font-mono text-[11px] font-medium ${active ? 'text-[var(--primary)]' : 'text-[var(--ink)]'}`}>{ch.name}</span>
-                  <span className="flex-none rounded bg-[var(--bg)] px-1 text-[10px] text-[var(--muted)]">{ch.type}</span>
+                  <span className={`min-w-0 flex-1 truncate font-mono text-[12px] font-medium ${active ? 'text-[var(--primary)]' : 'text-[var(--ink)]'}`}>{ch.name}</span>
+                  <span className="flex-none rounded bg-[var(--bg)] px-1 text-[11px] text-[var(--muted)]">{ch.type}</span>
                 </div>
-                <div className="flex items-center gap-1.5 text-[10px] text-[var(--muted)]">
+                <div className="flex items-center gap-1.5 text-[11px] text-[var(--muted)]">
                   {ch.reducer ? <span className="rounded border border-[var(--line)] px-1">{ch.reducer}</span> : <span>no reducer</span>}
                   <span className="min-w-0 truncate">{ch.description || '无描述'}</span>
                 </div>
               </button>
             )
           })}
-          {!filtered.length ? <div className="px-2 py-3 text-[12px] text-[var(--muted)]">无匹配通道</div> : null}
+          {!filtered.length ? <div className="px-2 py-3 text-[13px] text-[var(--muted)]">无匹配通道</div> : null}
         </div>
       </div>
 
@@ -98,12 +98,12 @@ export default function StateModule({ spec, update }: ModuleProps) {
           <div className="flex flex-col gap-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <div className="font-mono text-[13px] font-semibold text-[var(--ink)]">{current.name}</div>
-                <div className="mt-0.5 text-[11px] text-[var(--muted)]">
+                <div className="font-mono text-[14px] font-semibold text-[var(--ink)]">{current.name}</div>
+                <div className="mt-0.5 text-[12px] text-[var(--muted)]">
                   节点返回该字段的局部更新，LangGraph 按 reducer 合并到 State。
                 </div>
               </div>
-              <button className="text-[12px] text-rose-600 hover:underline" onClick={() => setChannels((list) => list.filter((_, idx) => idx !== currentIdx))}>
+              <button className="text-[13px] text-rose-600 hover:underline" onClick={() => setChannels((list) => list.filter((_, idx) => idx !== currentIdx))}>
                 删除通道
               </button>
             </div>
@@ -141,7 +141,7 @@ export default function StateModule({ spec, update }: ModuleProps) {
             </F>
           </div>
         ) : (
-          <div className="text-[13px] text-[var(--muted)]">暂无状态通道，请添加或点击「补全核心通道预设」。</div>
+          <div className="text-[14px] text-[var(--muted)]">暂无状态通道，请添加或点击「补全核心通道预设」。</div>
         )}
       </div>
     </div>

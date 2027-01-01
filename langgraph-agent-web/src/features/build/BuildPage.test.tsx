@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import { installFetch } from '../../test/mockApi'
 import type { AgentSpecDoc } from '../../shared/api/types'
+import AgentLayout from '../../app/AgentLayout'
 import BuildPage from './BuildPage'
 import { EdgeBasicInfo } from './modules/GraphModule'
 import { useBuildStore } from './buildStore'
@@ -47,7 +48,9 @@ function renderPage() {
   return render(
     <MemoryRouter initialEntries={[`/agents/${AGENT_ID}/build`]}>
       <Routes>
-        <Route path="/agents/:agentId/build" element={<BuildPage />} />
+        <Route path="/agents/:agentId" element={<AgentLayout />}>
+          <Route path="build" element={<BuildPage />} />
+        </Route>
       </Routes>
     </MemoryRouter>,
   )
@@ -415,5 +418,37 @@ describe('GraphModule Deep Agent 属性面板（AC-P3E-01）', () => {
     fireEvent.click(screen.getByTestId('deep-add-rubric'))
     node = useBuildStore.getState().spec.graph?.nodes?.find((n) => n.id === 'deep_research')
     expect(node?.rubric).toMatchObject({ max_iterations: 2 })
+  })
+})
+
+
+describe('GraphModule 节点中间件与缺失字段（AC-FE-06）', () => {
+  beforeEach(() => {
+    useBuildStore.getState().reset()
+  })
+
+  it('AC-FE-06: 节点检查器支持中间件多选与节点描述', async () => {
+    const specWithMw: AgentSpecDoc = {
+      ...structuredClone(baseSpec),
+      middleware: [{ type: 'summarization' }, { type: 'tool_retry', max_retries: 2 }],
+    }
+    installFetch([
+      { method: 'GET', match: `/agents/${AGENT_ID}/spec`, handler: () => ({ body: { agent_id: AGENT_ID, version: 'draft', status: 'draft', spec: structuredClone(specWithMw), spec_hash: 'hash1', updated_at: 't' } }) },
+      { method: 'GET', match: `/agents/${AGENT_ID}/layout/main`, handler: () => ({ body: { layout: {} } }) },
+      { method: 'GET', match: `/agents/${AGENT_ID}`, handler: () => ({ body: detail }) },
+      { method: 'GET', match: '/platform/models', handler: () => ({ body: { models: [] } }) },
+    ])
+    renderPage()
+    await screen.findByTestId('agent-name')
+    fireEvent.click(screen.getByTestId('module-graph'))
+    await waitFor(() => expect(screen.getByTestId('graph-canvas')).toBeInTheDocument())
+    fireEvent.click(screen.getByTestId('canvas-node-start_node'))
+    await waitFor(() => expect(screen.getByTestId('node-basic-info')).toHaveTextContent('start_node'))
+    fireEvent.click(screen.getByTestId('node-middleware-multiselect-trigger'))
+    fireEvent.click(screen.getByTestId('middleware-option-tool_retry'))
+    await waitFor(() => {
+      const node = useBuildStore.getState().spec.graph?.nodes?.find((n) => n.id === 'start_node')
+      expect(node?.middleware).toEqual(['tool_retry'])
+    })
   })
 })

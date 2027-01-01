@@ -70,8 +70,8 @@ export default function BasicsModule({ spec, update }: ModuleProps) {
     <div className="min-h-0 flex-1 overflow-y-auto bg-[var(--bg)] p-4">
       <div className="flex max-w-[920px] flex-col gap-4">
         <section className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4">
-          <h2 className="mb-1 text-[14px] font-semibold text-[var(--ink)]">基础信息</h2>
-          <p className="mb-3 text-[12px] text-[var(--muted)]">Agent 的名称、描述与语言；这些字段用于列表展示和 trace 元数据。</p>
+          <h2 className="mb-1 text-[15px] font-semibold text-[var(--ink)]">基础信息</h2>
+          <p className="mb-3 text-[13px] text-[var(--muted)]">Agent 的名称、描述与语言；这些字段用于列表展示和 trace 元数据。</p>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <F label="名称">
               <TextInput
@@ -100,14 +100,14 @@ export default function BasicsModule({ spec, update }: ModuleProps) {
 
         <section className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4">
           <div className="mb-3">
-            <h2 className="text-[14px] font-semibold text-[var(--ink)]">模型</h2>
-            <p className="mt-0.5 text-[12px] text-[var(--muted)]">
+            <h2 className="text-[15px] font-semibold text-[var(--ink)]">模型</h2>
+            <p className="mt-0.5 text-[13px] text-[var(--muted)]">
               节点通过 model 键引用 `spec.models`（默认预置 default / fast）。每个模型键从系统维护的「支持的模型」目录选择具体模型；如需新模型键，在图编排的节点模型选择器中直接选择系统模型，会自动创建/复用一个模型键。
             </p>
           </div>
 
           {catalogError ? (
-            <div className="mb-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] text-rose-700" data-testid="catalog-error">
+            <div className="mb-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-[13px] text-rose-700" data-testid="catalog-error">
               系统模型目录加载失败：{catalogError}
             </div>
           ) : null}
@@ -119,14 +119,14 @@ export default function BasicsModule({ spec, update }: ModuleProps) {
               return (
                 <div key={key} className="rounded-lg border border-[var(--line)] bg-[var(--bg)] p-3">
                   <div className="mb-2 flex items-center justify-between gap-2">
-                    <span className="font-mono text-[12px] font-medium text-[var(--ink-2)]">{key}</span>
+                    <span className="font-mono text-[13px] font-medium text-[var(--ink-2)]">{key}</span>
                     <div className="flex items-center gap-2">
                       {unmatched ? (
-                        <span className="rounded bg-[var(--warning-weak)] px-1.5 py-0.5 text-[11px] text-[var(--warning)]" data-testid={`model-unmatched-${key}`}>
+                        <span className="rounded bg-[var(--warning-weak)] px-1.5 py-0.5 text-[12px] text-[var(--warning)]" data-testid={`model-unmatched-${key}`}>
                           当前模型不在系统支持列表中
                         </span>
                       ) : null}
-                      <button className="text-[12px] text-rose-600 hover:underline" onClick={() => update((d) => { if (d.models) delete d.models[key] })}>删除</button>
+                      <button className="text-[13px] text-rose-600 hover:underline" onClick={() => update((d) => { if (d.models) delete d.models[key] })}>删除</button>
                     </div>
                   </div>
                   <div className="flex flex-col gap-3">
@@ -173,7 +173,7 @@ export default function BasicsModule({ spec, update }: ModuleProps) {
                 </div>
               )
             })}
-            {!Object.keys(models).length ? <div className="text-[12px] text-[var(--muted)]">暂无模型配置（spec.models 为空）；可在图编排节点属性中选择系统模型自动创建。</div> : null}
+            {!Object.keys(models).length ? <div className="text-[13px] text-[var(--muted)]">暂无模型配置（spec.models 为空）；可在图编排节点属性中选择系统模型自动创建。</div> : null}
           </div>
         </section>
       </div>

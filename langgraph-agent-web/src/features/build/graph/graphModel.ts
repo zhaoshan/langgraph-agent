@@ -15,15 +15,49 @@ export type AgentSpecEdge = {
   to?: string | AgentSpecBranch[]
   when?: string
   default?: string
+  /** 线条类型（bezier 为默认） */
+  type?: string
 }
 
 export type AgentSpecLike = {
   graph: {
     entry: string
+    entry_edge_type?: string
     nodes: AgentSpecNode[]
     edges: AgentSpecEdge[]
   }
 }
+
+export type FlowEdgeType = 'bezier' | 'smoothstep' | 'straight' | 'step'
+export const DEFAULT_FLOW_EDGE_TYPE: FlowEdgeType = 'bezier'
+
+export function normalizeFlowEdgeType(type?: string | null): FlowEdgeType {
+  if (type === 'smoothstep' || type === 'straight' || type === 'step') return type
+  return DEFAULT_FLOW_EDGE_TYPE
+}
+
+export const REACT_FLOW_EDGE_TYPE: Record<FlowEdgeType, string> = {
+  bezier: 'default',
+  smoothstep: 'smoothstep',
+  straight: 'straight',
+  step: 'step',
+}
+
+export const HANDLE_IDS = ['h-top', 'h-right', 'h-bottom', 'h-left'] as const
+export type HandleId = (typeof HANDLE_IDS)[number]
+export const DEFAULT_SOURCE_HANDLE: HandleId = 'h-bottom'
+export const DEFAULT_TARGET_HANDLE: HandleId = 'h-top'
+export const ENTRY_EDGE_HANDLE_KEY = '__entry__'
+
+export function normalizeHandleId(value: unknown): HandleId | undefined {
+  return typeof value === 'string' && (HANDLE_IDS as readonly string[]).includes(value) ? (value as HandleId) : undefined
+}
+
+export interface EdgeHandleSelection {
+  sourceHandle?: string
+  targetHandle?: string
+}
+export type EdgeHandleMap = Record<string, EdgeHandleSelection>
 
 export type NodeKind =
   | 'start'
@@ -96,14 +130,13 @@ export function specToFlow(spec: AgentSpecLike): { nodes: Node[]; edges: Edge[] 
       data: { label: n.title || n.id, kind: nodeKindOf(n.type) },
     })
   })
-  nodes.push({ id: '__end__', type: 'output', position: { x: 260 + 3 * 280, y: 0 }, data: { label: 'END', kind: 'end' } })
 
   if (spec.graph.entry) {
     edges.push({
       id: `e:__start__:${spec.graph.entry}`,
       source: '__start__',
       target: spec.graph.entry,
-      data: { flowType: 'smoothstep' },
+      data: { flowType: normalizeFlowEdgeType(spec.graph.entry_edge_type) },
     })
   }
 
@@ -115,7 +148,7 @@ export function specToFlow(spec: AgentSpecLike): { nodes: Node[]; edges: Edge[] 
           source: e.from,
           target: branch.to,
           label: branch.when,
-          data: { flowType: (e as { type?: string }).type || 'smoothstep' },
+          data: { flowType: normalizeFlowEdgeType(e.type) },
         })
       })
     } else if (typeof e.to === 'string' && e.to) {
@@ -124,7 +157,7 @@ export function specToFlow(spec: AgentSpecLike): { nodes: Node[]; edges: Edge[] 
         source: e.from,
         target: e.to,
         label: e.when,
-        data: { flowType: (e as { type?: string }).type || 'smoothstep' },
+        data: { flowType: normalizeFlowEdgeType(e.type) },
       })
     }
     if (e.default) {
@@ -134,7 +167,7 @@ export function specToFlow(spec: AgentSpecLike): { nodes: Node[]; edges: Edge[] 
         target: e.default,
         label: 'default',
         animated: false,
-        data: { flowType: (e as { type?: string }).type || 'smoothstep' },
+        data: { flowType: normalizeFlowEdgeType(e.type) },
       })
     }
   })

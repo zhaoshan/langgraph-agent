@@ -7,8 +7,8 @@ export default function RuntimeModule({ spec, update }: ModuleProps) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto bg-[var(--bg)] p-4">
       <div className="max-w-[720px] rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4">
-        <h2 className="mb-1 text-[14px] font-semibold text-[var(--ink)]">运行设置</h2>
-        <p className="mb-4 text-[12px] text-[var(--muted)]">Run 级执行约束；未填写时使用 runtime 默认值（环境变量 DEFAULT_RECURSION_LIMIT 等）。</p>
+        <h2 className="mb-1 text-[15px] font-semibold text-[var(--ink)]">运行设置</h2>
+        <p className="mb-4 text-[13px] text-[var(--muted)]">Run 级执行约束；未填写时使用 runtime 默认值（环境变量 DEFAULT_RECURSION_LIMIT 等）。</p>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <F label="durability" hint="checkpoint 写入时机">
             <Select
