@@ -46,6 +46,8 @@ class SupportedModel:
     enabled: bool = True
     base_url: str = ""
     secret_ref: str = ""
+    kind: str = "chat"
+    dimensions: int | None = None
 
     def normalized(self) -> SupportedModel:
         model_id = self.model_id.strip()
@@ -75,6 +77,19 @@ class SupportedModel:
         secret_ref = self.secret_ref.strip()
         if not _SECRET_REF_RE.match(secret_ref):
             raise InvalidModelError("secret_ref 必须为 env:VAR_NAME 或 secret://... 引用（不得存放明文密钥）")
+        kind = (self.kind or "chat").strip().lower()
+        if kind not in {"chat", "embedding"}:
+            raise InvalidModelError("kind 必须为 chat 或 embedding")
+        dimensions = self.dimensions
+        if kind == "embedding":
+            if dimensions is None:
+                raise InvalidModelError("embedding 模型必须配置 dimensions")
+            try:
+                dimensions = int(dimensions)
+            except (TypeError, ValueError) as exc:
+                raise InvalidModelError("dimensions 必须为整数") from exc
+            if not (1 <= dimensions <= 16384):
+                raise InvalidModelError("dimensions 必须在 1~16384 之间")
         return SupportedModel(
             model_id=model_id,
             provider=provider,
@@ -86,6 +101,8 @@ class SupportedModel:
             enabled=bool(self.enabled),
             base_url=base_url,
             secret_ref=secret_ref,
+            kind=kind,
+            dimensions=dimensions,
         )
 
     def to_dict(self) -> dict[str, object]:
@@ -100,6 +117,8 @@ class SupportedModel:
             "enabled": self.enabled,
             "base_url": self.base_url,
             "secret_ref": self.secret_ref,
+            "kind": self.kind,
+            "dimensions": self.dimensions,
         }
 
 
@@ -136,5 +155,18 @@ DEFAULT_SUPPORTED_MODELS: tuple[SupportedModel, ...] = (
         default_max_tokens=4096,
         base_url="https://api.deepseek.com",
         secret_ref=env_secret_ref("LLM_DEEPSEEK_API_KEY"),
+    ),
+    SupportedModel(
+        model_id="openrouter:nvidia/nemotron-3.5-embed-1b",
+        provider="openrouter",
+        name="nvidia/nemotron-3.5-embed-1b",
+        label="NVIDIA Nemotron 3.5 Embed 1B",
+        description="OpenRouter 托管的 Embedding 模型（2048 维，知识库检索）",
+        default_temperature=0.2,
+        default_max_tokens=2048,
+        base_url="https://openrouter.ai/api/v1",
+        secret_ref=env_secret_ref("LLM_OPENROUTER_API_KEY"),
+        kind="embedding",
+        dimensions=2048,
     ),
 )

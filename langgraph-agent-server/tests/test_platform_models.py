@@ -120,3 +120,55 @@ async def test_model_catalog_crud_and_errors__AC_MODEL_02(api_client: httpx.Asyn
 
 async def _cleanup(api_client: httpx.AsyncClient, model_id: str) -> None:
     await api_client.delete(f"/api/v1/platform/models/{model_id}")
+
+
+async def test_embedding_model_catalog__AC_MODEL_06(api_client: httpx.AsyncClient) -> None:
+    chat = (await api_client.get("/api/v1/platform/models")).json()["models"]
+    assert all(m.get("kind") == "chat" for m in chat)
+    assert not any(m["id"] == "openrouter:nvidia/nemotron-3.5-embed-1b" for m in chat)
+
+    emb = await api_client.get("/api/v1/platform/models?kind=embedding")
+    assert emb.status_code == 200
+    models = emb.json()["models"]
+    assert len(models) >= 1
+    sample = next(m for m in models if m["id"] == "openrouter:nvidia/nemotron-3.5-embed-1b")
+    assert sample["kind"] == "embedding"
+    assert sample["provider"] == "openrouter"
+    assert sample["name"] == "nvidia/nemotron-3.5-embed-1b"
+    assert sample["base_url"] == "https://openrouter.ai/api/v1"
+    assert sample["dimensions"] == 2048
+    assert sample["secret_ref"] == _env_ref("LLM_OPENROUTER_API_KEY")
+
+    both = (await api_client.get("/api/v1/platform/models?kind=all")).json()["models"]
+    ids = {m["id"] for m in both}
+    assert "openai:gpt-4.1-mini" not in ids
+    assert "deepseek:deepseek-flash" in ids
+    assert "openrouter:nvidia/nemotron-3.5-embed-1b" in ids
+    assert all("kind" in m and "dimensions" in m for m in both)
+
+    bad = await api_client.get("/api/v1/platform/models?kind=image")
+    assert bad.status_code == 422
+    assert bad.json()["code"] == "INVALID_MODEL"
+
+    # embedding 模型必须提供 dimensions；非法 kind 拒绝
+    no_dims = await api_client.post(
+        "/api/v1/platform/models",
+        json={"id": "test:emb-no-dims", "provider": "openrouter", "name": "emb-test", "kind": "embedding"},
+    )
+    assert no_dims.status_code == 422
+    bad_kind = await api_client.post(
+        "/api/v1/platform/models",
+        json={"id": "test:bad-kind", "provider": "openrouter", "name": "m", "kind": "audio"},
+    )
+    assert bad_kind.status_code == 422
+    created = await api_client.post(
+        "/api/v1/platform/models",
+        json={"id": "test:emb-ok", "provider": "openrouter", "name": "emb-test", "kind": "embedding", "dimensions": 512, "base_url": "https://openrouter.ai/api/v1"},
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["kind"] == "embedding" and created.json()["dimensions"] == 512
+    try:
+        assert any(m["id"] == "test:emb-ok" for m in (await api_client.get("/api/v1/platform/models?kind=embedding")).json()["models"])
+        assert not any(m["id"] == "test:emb-ok" for m in (await api_client.get("/api/v1/platform/models?kind=chat")).json()["models"])
+    finally:
+        await api_client.delete("/api/v1/platform/models/test:emb-ok")

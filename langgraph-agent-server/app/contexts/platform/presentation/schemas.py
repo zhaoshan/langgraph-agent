@@ -20,6 +20,8 @@ class CreateSupportedModelRequest(_Req):
     enabled: bool = True
     base_url: str = Field(default="", max_length=500)
     secret_ref: str = Field(default="", max_length=200)
+    kind: str = "chat"
+    dimensions: int | None = Field(default=None, ge=1, le=16384)
 
 
 class UpdateSupportedModelRequest(_Req):
@@ -32,3 +34,5 @@ class UpdateSupportedModelRequest(_Req):
     enabled: bool | None = None
     base_url: str | None = Field(default=None, max_length=500)
     secret_ref: str | None = Field(default=None, max_length=200)
+    kind: str | None = None
+    dimensions: int | None = Field(default=None, ge=1, le=16384)

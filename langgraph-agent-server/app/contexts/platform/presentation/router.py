@@ -20,9 +20,15 @@ def _svc(request: Request) -> Any:
 async def list_supported_models(
     request: Request,
     include_disabled: bool = Query(default=False),
+    kind: str = Query(default="chat", description="chat / embedding / all"),
     _: AuthContext = Depends(require("agent:read")),
 ) -> dict[str, Any]:
-    return {"models": await _svc(request).list_models(include_disabled=include_disabled)}
+    if kind not in {"chat", "embedding", "all"}:
+        from app.contexts.platform.domain.models import InvalidModelError
+
+        raise InvalidModelError("kind 必须为 chat / embedding / all")
+    filter_kind = None if kind == "all" else kind
+    return {"models": await _svc(request).list_models(include_disabled=include_disabled, kind=filter_kind)}
 
 
 @router.post("/models", status_code=201, summary="新增系统支持的模型")

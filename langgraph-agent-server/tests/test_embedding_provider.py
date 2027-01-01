@@ -42,7 +42,10 @@ async def test_openai_compatible_embedding_request_and_fallback__AC_P3E_04() -> 
     assert seen["url"].endswith("/api/v1/embeddings")
     assert seen["auth"] == "Bearer test-key"
     assert '"model":"nvidia/nemotron-3.5-embed-1b"' in seen["body"]
+    assert '"input_type":"passage"' in seen["body"]
     assert vectors == [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+    await provider.embed(["query text"], input_type="query")
+    assert '"input_type":"query"' in seen["body"]
 
     def failing(request: httpx.Request) -> httpx.Response:
         return httpx.Response(503, text="down")

@@ -44,6 +44,8 @@ class ModelCatalogService:
                         enabled=bool(item.get("enabled", True)),
                         base_url=str(item.get("base_url") or ""),
                         secret_ref=str(item.get("secret_ref") or ""),
+                        kind=str(item.get("kind") or "chat"),
+                        dimensions=int(item["dimensions"]) if item.get("dimensions") is not None else None,
                     ).normalized()
                     entries.append(m.to_dict())
             except Exception as exc:  # noqa: BLE001 - 配置错误降级到内置默认目录
@@ -65,10 +67,15 @@ class ModelCatalogService:
                 enabled=bool(entry.get("enabled", True)),
                 base_url=str(entry.get("base_url") or ""),
                 secret_ref=str(entry.get("secret_ref") or ""),
+                kind=str(entry.get("kind") or "chat"),
+                dimensions=int(entry["dimensions"]) if entry.get("dimensions") is not None else None,
             )
 
-    async def list_models(self, include_disabled: bool = False) -> list[dict[str, Any]]:
-        return await self._repo.list_models(include_disabled=include_disabled)
+    async def list_models(self, include_disabled: bool = False, kind: str | None = "chat") -> list[dict[str, Any]]:
+        return await self._repo.list_models(include_disabled=include_disabled, kind=kind)
+
+    async def get_embedding_model(self) -> dict[str, Any] | None:
+        return await self._repo.get_embedding_model()
 
     async def create_model(
         self,
@@ -83,6 +90,8 @@ class ModelCatalogService:
         enabled: bool = True,
         base_url: str = "",
         secret_ref: str = "",
+        kind: str = "chat",
+        dimensions: int | None = None,
     ) -> dict[str, Any]:
         candidate = SupportedModel(
             model_id=(model_id or "").strip() or f"{provider.strip()}:{name.strip()}",
@@ -95,6 +104,8 @@ class ModelCatalogService:
             enabled=enabled,
             base_url=base_url,
             secret_ref=secret_ref,
+            kind=kind,
+            dimensions=dimensions,
         ).normalized()
         if await self._repo.get_model(candidate.model_id) is not None:
             raise ModelAlreadyExistsError(f"模型已存在: {candidate.model_id}")
@@ -109,6 +120,8 @@ class ModelCatalogService:
             enabled=candidate.enabled,
             base_url=candidate.base_url,
             secret_ref=candidate.secret_ref,
+            kind=candidate.kind,
+            dimensions=candidate.dimensions,
         )
         if created is None:
             raise ModelAlreadyExistsError(f"模型已存在: {candidate.model_id}")
@@ -127,6 +140,8 @@ class ModelCatalogService:
         enabled: bool | None = None,
         base_url: str | None = None,
         secret_ref: str | None = None,
+        kind: str | None = None,
+        dimensions: int | None = None,
     ) -> dict[str, Any]:
         existing = await self._repo.get_model(model_id)
         if existing is None:
@@ -146,6 +161,8 @@ class ModelCatalogService:
             enabled=enabled if enabled is not None else bool(existing.get("enabled", True)),
             base_url=base_url if base_url is not None else str(existing.get("base_url") or ""),
             secret_ref=secret_ref if secret_ref is not None else str(existing.get("secret_ref") or ""),
+            kind=kind if kind is not None else str(existing.get("kind") or "chat"),
+            dimensions=dimensions if dimensions is not None else existing.get("dimensions"),
         ).normalized()
         return await self._repo.update_model(
             model_id,
@@ -158,6 +175,8 @@ class ModelCatalogService:
             enabled=merged.enabled,
             base_url=merged.base_url,
             secret_ref=merged.secret_ref,
+            kind=merged.kind,
+            dimensions=merged.dimensions,
         )
 
     async def delete_model(self, model_id: str) -> bool:

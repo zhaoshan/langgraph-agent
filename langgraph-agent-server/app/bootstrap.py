@@ -66,11 +66,12 @@ async def startup(app: Any) -> None:
     await assets_repo.ensure_schema()
     tool_registry = ToolRegistryService(repo=assets_repo)
     tool_catalog = ToolCatalogFacade(tool_registry)
-    embedding_provider = build_embedding_provider(settings)
-    knowledge = KnowledgeService(repo=assets_repo, embedding=embedding_provider)
     resource_registry = ResourceRegistryService(repo=assets_repo)
     model_catalog = ModelCatalogService(repo=platform_repo)
     await model_catalog.ensure_seed(settings.supported_models_seed)
+    embedding_model = await platform_repo.get_embedding_model()
+    embedding_provider = build_embedding_provider(settings, embedding_model)
+    knowledge = KnowledgeService(repo=assets_repo, embedding=embedding_provider)
 
     runtime_client = RuntimeClient(
         settings.runtime_base_url,
