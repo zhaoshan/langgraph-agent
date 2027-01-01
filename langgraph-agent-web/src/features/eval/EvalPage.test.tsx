@@ -23,6 +23,7 @@ describe('EvalPage（阶段 5 预留入口）', () => {
       </MemoryRouter>,
     )
     await waitFor(() => expect(screen.getByText(/reserved=true/)).toBeInTheDocument())
+    fireEvent.click(screen.getByTestId('eval-new-dataset'))
     fireEvent.change(screen.getByPlaceholderText('数据集名称'), { target: { value: '回归集' } })
     fireEvent.click(screen.getByTestId('create-dataset'))
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url.includes('/eval/datasets'))).toBe(true))
