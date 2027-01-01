@@ -4,12 +4,27 @@ import type {
   AgentSpecDoc,
   AgentSummary,
   DiffResult,
+  RunRecord,
+  Session,
   SpecResponse,
   ValidateResult,
   VersionList,
 } from '../../shared/api/types'
 
+export interface AgentTemplate {
+  id: string
+  name: string
+  description: string
+  tags?: string[]
+  spec: AgentSpecDoc
+}
+
+export const listAgentTemplates = () => apiGet<{ templates: AgentTemplate[] }>('/agent-templates')
 export const listAgents = () => apiGet<{ agents: AgentSummary[] }>('/agents')
+export const listAgentThreads = (agentId: string) =>
+  apiGet<{ threads: Session[] }>(`/threads?agent_id=${encodeURIComponent(agentId)}`)
+export const listThreadRuns = (threadId: string) =>
+  apiGet<{ runs: RunRecord[] }>(`/threads/${encodeURIComponent(threadId)}/runs`)
 export const createAgent = (body: { name: string; description?: string; spec?: AgentSpecDoc; tags?: string[] }) =>
   apiPost<AgentDetail>('/agents', body)
 export const getAgent = (agentId: string) => apiGet<AgentDetail>(`/agents/${agentId}`)
